@@ -55,7 +55,8 @@ planet_record_taxable_trade (db_t *db, int planet_id, const char *commodity,
   char fallback[37] = {0};
   if (!request_id)
     {
-      h_generate_hex_uuid (fallback, sizeof fallback);
+      if (h_generate_hex_uuid (fallback, sizeof fallback) != 0)
+        return -1;
       request_id = fallback;
     }
   char key[256];
@@ -3450,7 +3451,12 @@ cmd_planet_market_sell (client_ctx_t *ctx, json_t *root)
   char generated_request_id[37] = {0};
   if (!request_id)
     {
-      h_generate_hex_uuid (generated_request_id, sizeof generated_request_id);
+      if (h_generate_hex_uuid (generated_request_id, sizeof generated_request_id) != 0)
+        {
+          send_response_error (ctx, root, ERR_DB,
+                               "Secure request ID generation failed");
+          return 0;
+        }
       request_id = generated_request_id;
     }
   snprintf (exchange_request_key, sizeof exchange_request_key,

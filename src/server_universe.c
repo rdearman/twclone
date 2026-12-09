@@ -3206,7 +3206,11 @@ npc_trade_at_port (db_t *db, const char *faction, int trader_id, int corp_id,
       return 1;
     }
   char tx_group_id[UUID_STR_LEN];
-  h_generate_hex_uuid (tx_group_id, sizeof (tx_group_id));
+  if (h_generate_hex_uuid (tx_group_id, sizeof (tx_group_id)) != 0)
+    {
+      db_tx_rollback (db, NULL);
+      return 1;
+    }
 
   int fer_ore = 0, fer_organics = 0, fer_equipment = 0;
   int fer_colonists = 0, fer_slaves = 0, fer_weapons = 0, fer_drugs = 0;

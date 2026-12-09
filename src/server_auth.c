@@ -278,7 +278,12 @@ cmd_auth_login (client_ctx_t *ctx, json_t *root)
       char tok[65];
 
 
-      h_generate_hex_uuid (tok, sizeof (tok));
+      if (h_generate_hex_uuid (tok, sizeof (tok)) != 0)
+	{
+	  send_response_error (ctx, root, AUTH_ERR_DB,
+			       "Secure session token generation failed");
+	  return 0;
+	}
 
       db_session_create (pid, tok, (long long) time (NULL) + 86400);
 
@@ -456,7 +461,16 @@ cmd_auth_register (client_ctx_t *ctx, json_t *root)
   char tok[65];
 
 
-  h_generate_hex_uuid (tok, sizeof (tok));
+  if (h_generate_hex_uuid (tok, sizeof (tok)) != 0)
+    {
+      send_response_error (ctx, root, AUTH_ERR_DB,
+			   "Secure session token generation failed");
+      if (cfg)
+	{
+	  free (cfg);
+	}
+      return 0;
+    }
   if (db_session_create (pid, tok, (long long) time (NULL) + 86400) != 0)
     {
       send_response_error (ctx,
@@ -588,7 +602,12 @@ cmd_auth_refresh (client_ctx_t *ctx, json_t *root)
     }
 
   char newtok[65];
-  h_generate_hex_uuid (newtok, sizeof (newtok));
+  if (h_generate_hex_uuid (newtok, sizeof (newtok)) != 0)
+    {
+      send_response_error (ctx, root, AUTH_ERR_DB,
+			   "Secure session token generation failed");
+      return 0;
+    }
   int refresh_rc = db_session_refresh (tok, 86400, newtok, &pid);
   if (refresh_rc != 0)
     {

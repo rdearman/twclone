@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /src
 COPY . .
 RUN autoreconf -fi \
- && ./configure --enable-postgres \
+ && ./configure --enable-postgres --enable-production \
  && make -j2 SANITIZE_FLAGS=
 
 FROM debian:bookworm-slim AS runtime

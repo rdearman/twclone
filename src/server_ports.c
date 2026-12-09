@@ -3138,7 +3138,13 @@ cmd_trade_sell (client_ctx_t *ctx, json_t *root)
   json_t *receipt = NULL;
   json_t *lines = NULL;
 
-  h_generate_hex_uuid (tx_group_id, sizeof (tx_group_id));
+  if (h_generate_hex_uuid (tx_group_id, sizeof (tx_group_id)) != 0)
+    {
+      if (ctx)
+	send_response_error (ctx, root, 500,
+			     "Secure transaction ID generation failed");
+      return 0;
+    }
   TradeLine *trade_lines = NULL;
   size_t n = 0;
   int we_started_tx = 0;
@@ -3176,7 +3182,12 @@ cmd_trade_sell (client_ctx_t *ctx, json_t *root)
   char actual_key[UUID_STR_LEN];
   if (strcmp (key, "*generate*") == 0)
     {
-      h_generate_hex_uuid (actual_key, sizeof (actual_key));
+      if (h_generate_hex_uuid (actual_key, sizeof (actual_key)) != 0)
+	{
+	  send_response_error (ctx, root, 500,
+			       "Secure idempotency key generation failed");
+	  return 0;
+	}
       key = actual_key;
     }
   data = json_object_get (root, "data");
@@ -3980,7 +3991,13 @@ cmd_trade_buy (client_ctx_t *ctx, json_t *root)
   char tx_group_id[UUID_STR_LEN];
 
 
-  h_generate_hex_uuid (tx_group_id, sizeof (tx_group_id));
+  if (h_generate_hex_uuid (tx_group_id, sizeof (tx_group_id)) != 0)
+    {
+      if (ctx)
+	send_response_error (ctx, root, 500,
+			     "Secure transaction ID generation failed");
+      return 0;
+    }
 
   TradeLine *trade_lines = NULL;
   size_t n = 0;
@@ -4024,7 +4041,12 @@ cmd_trade_buy (client_ctx_t *ctx, json_t *root)
   char actual_key[UUID_STR_LEN];
   if (strcmp (key, "*generate*") == 0)
     {
-      h_generate_hex_uuid (actual_key, sizeof (actual_key));
+      if (h_generate_hex_uuid (actual_key, sizeof (actual_key)) != 0)
+	{
+	  send_response_error (ctx, root, 500,
+			       "Secure idempotency key generation failed");
+	  return 0;
+	}
       key = actual_key;
     }
 

@@ -338,7 +338,11 @@ int
 main (void)
 {
   srand ((unsigned) time (NULL));	// Seed random number generator once at program start
-  h_generate_hex_uuid (g_engine_uuid, sizeof (g_engine_uuid));
+  if (h_generate_hex_uuid (g_engine_uuid, sizeof (g_engine_uuid)) != 0)
+    {
+      LOGE ("FATAL: secure engine UUID generation failed\n");
+      return EXIT_FAILURE;
+    }
   int rc = 1;			// Initialize rc to 1 (failure)
 
 

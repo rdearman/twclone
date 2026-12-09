@@ -11,6 +11,7 @@
 
 /* local includes */
 #include "common.h"
+#include "secure_hex.h"
 #include "server_config.h"
 #include "game_db.h"
 #include "repo_cmd.h"
@@ -4645,21 +4646,13 @@ db_get_config_bool (db_t *db, const char *key, bool def)
 }
 
 
-void
+int
 h_generate_hex_uuid (char *buffer, size_t buffer_size)
 {
-  if (buffer_size < 33)
-    {
-      return;
-    }
-  static const char *hex_chars = "0123456789abcdef";
-
-
-  for (int i = 0; i < 32; i++)
-    {
-      buffer[i] = hex_chars[rand () % 16];
-    }
-  buffer[32] = '\0';
+  /* Delegated to a cryptographically secure source. Previously this drew 32
+     nibbles from the libc rand() PRNG (seeded with time(NULL)), which made
+     session tokens predictable and forgeable. */
+  return tw_secure_hex32 (buffer, buffer_size);
 }
 
 

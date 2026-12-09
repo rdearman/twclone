@@ -89,6 +89,15 @@ fi
 
 AM_CONDITIONAL([ENABLE_MYSQL], [test "x$enable_mysql" = "xyes"])
 
+dnl Production build: excludes debug-only commands (e.g. sys.raw_sql_exec,
+dnl sys.cluster.*). Off by default so development/test builds keep debug tooling.
+AC_ARG_ENABLE([production],
+    [AS_HELP_STRING([--enable-production], [Build a production binary: excludes debug-only commands])],
+    [enable_production=$enableval],
+    [enable_production=no])
+
+AM_CONDITIONAL([ENABLE_PRODUCTION], [test "x$enable_production" = "xyes"])
+
 dnl Checks for header files.
 AC_CHECK_HEADERS(ctype.h errno.h math.h netdb.h netinet/in.h pthread.h stdio.h stdlib.h string.h sys/ipc.h sys/msg.h sys/poll.h sys/socket.h sys/time.h sys/types.h termios.h time.h unistd.h, , AC_MSG_ERROR("Missing essential header!"))
 

@@ -1503,7 +1503,12 @@ cmd_bank_transfer (client_ctx_t *ctx, json_t *root)
   char tx_grp[65];
 
 
-  h_generate_hex_uuid (tx_grp, sizeof (tx_grp));
+  if (h_generate_hex_uuid (tx_grp, sizeof (tx_grp)) != 0)
+    {
+      send_response_error (ctx, root, ERR_DB,
+			   "Secure transaction ID generation failed");
+      return 0;
+    }
 
   db_error_t err;
 

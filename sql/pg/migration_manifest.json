@@ -82,7 +82,8 @@
       "190_v3_slave_unrest_production_cycles.sql",
       "191_ferengi_destruction_rewards.sql",
       "192_v3_approved_slave_unrest_rules.sql",
-      "193_v3_photon_ship_disablement.sql"
+      "193_v3_photon_ship_disablement.sql",
+      "194_invalidate_sessions.sql"
     ],
     "diagnostics": [
       "130_insurance_ledger_invariants.sql",
@@ -827,6 +828,13 @@
     {
       "name": "193_v3_photon_ship_disablement.sql",
       "subsystem": "combat",
+      "required": true,
+      "v3_only": true,
+      "diagnostic": false
+    },
+    {
+      "name": "194_invalidate_sessions.sql",
+      "subsystem": "auth",
       "required": true,
       "v3_only": true,
       "diagnostic": false

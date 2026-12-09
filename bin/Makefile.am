@@ -20,6 +20,12 @@ if ENABLE_MYSQL
 AM_CFLAGS += -DHAVE_MYSQL
 endif
 
+# Production builds define BUILD_PRODUCTION so debug-only commands are excluded
+# from dispatch (see server_loop.c / server_cmds.c).
+if ENABLE_PRODUCTION
+AM_CFLAGS += -DBUILD_PRODUCTION
+endif
+
 # 4. Linker flags
 AM_LDFLAGS = $(SANITIZE_FLAGS)
 
@@ -48,6 +54,7 @@ bigbang_LDADD = -ljansson -lpq -lcrypto -lpthread -lm -lreadline -lhistory $(ser
 # Server sources (now with DB abstraction)
 server_SOURCES = \
 	../src/common.c \
+	../src/secure_hex.c \
 	../src/password_hash.c \
 	../src/db/db_api.c \
 	../src/db/sql_driver.c \

@@ -92,6 +92,10 @@ POST_UNINSTALL = :
 build_triplet = @build@
 host_triplet = @host@
 @ENABLE_MYSQL_TRUE@am__append_1 = -DHAVE_MYSQL
+
+# Production builds define BUILD_PRODUCTION so debug-only commands are excluded
+# from dispatch (see server_loop.c / server_cmds.c).
+@ENABLE_PRODUCTION_TRUE@am__append_2 = -DBUILD_PRODUCTION
 bin_PROGRAMS = server$(EXEEXT) bigbang$(EXEEXT)
 subdir = bin
 ACLOCAL_M4 = $(top_srcdir)/aclocal.m4
@@ -117,8 +121,9 @@ bigbang_DEPENDENCIES = $(am__DEPENDENCIES_1)
 bigbang_LINK = $(CCLD) $(AM_CFLAGS) $(CFLAGS) $(bigbang_LDFLAGS) \
 	$(LDFLAGS) -o $@
 am_server_OBJECTS = ../src/common.$(OBJEXT) \
-	../src/password_hash.$(OBJEXT) ../src/db/db_api.$(OBJEXT) \
-	../src/db/sql_driver.$(OBJEXT) ../src/db/pg/db_pg.$(OBJEXT) \
+	../src/secure_hex.$(OBJEXT) ../src/password_hash.$(OBJEXT) \
+	../src/db/db_api.$(OBJEXT) ../src/db/sql_driver.$(OBJEXT) \
+	../src/db/pg/db_pg.$(OBJEXT) \
 	../src/db/mysql/db_mysql.$(OBJEXT) ../src/game_db.$(OBJEXT) \
 	../src/db/repo/repo_cmd.$(OBJEXT) \
 	../src/db/repo/repo_cmds.$(OBJEXT) \
@@ -206,7 +211,7 @@ am__depfiles_remade = ../src/$(DEPDIR)/bigbang_pg_main.Po \
 	../src/$(DEPDIR)/password_hash.Po \
 	../src/$(DEPDIR)/s2s_keyring.Po \
 	../src/$(DEPDIR)/s2s_transport.Po ../src/$(DEPDIR)/schemas.Po \
-	../src/$(DEPDIR)/server_auth.Po \
+	../src/$(DEPDIR)/secure_hex.Po ../src/$(DEPDIR)/server_auth.Po \
 	../src/$(DEPDIR)/server_autopilot.Po \
 	../src/$(DEPDIR)/server_bank.Po \
 	../src/$(DEPDIR)/server_bulk.Po \
@@ -432,7 +437,7 @@ MYSQL_INC = -I/usr/include/mysql # Common MySQL include path
 AM_CFLAGS = -Wall -Wextra -Werror=maybe-uninitialized -D_GNU_SOURCE \
 	-I../src -I../src/db -I../src/db/repo $(PG_INC) $(MYSQL_INC) \
 	-DDB_BACKEND_PG -ljansson -lpq $(SANITIZE_FLAGS) \
-	$(am__append_1)
+	$(am__append_1) $(am__append_2)
 
 # 4. Linker flags
 AM_LDFLAGS = $(SANITIZE_FLAGS)
@@ -455,6 +460,7 @@ bigbang_LDADD = -ljansson -lpq -lcrypto -lpthread -lm -lreadline -lhistory $(ser
 # Server sources (now with DB abstraction)
 server_SOURCES = \
 	../src/common.c \
+	../src/secure_hex.c \
 	../src/password_hash.c \
 	../src/db/db_api.c \
 	../src/db/sql_driver.c \
@@ -655,6 +661,8 @@ clean-binPROGRAMS:
 bigbang$(EXEEXT): $(bigbang_OBJECTS) $(bigbang_DEPENDENCIES) $(EXTRA_bigbang_DEPENDENCIES) 
 	@rm -f bigbang$(EXEEXT)
 	$(AM_V_CCLD)$(bigbang_LINK) $(bigbang_OBJECTS) $(bigbang_LDADD) $(LIBS)
+../src/secure_hex.$(OBJEXT): ../src/$(am__dirstamp) \
+	../src/$(DEPDIR)/$(am__dirstamp)
 ../src/password_hash.$(OBJEXT): ../src/$(am__dirstamp) \
 	../src/$(DEPDIR)/$(am__dirstamp)
 ../src/game_db.$(OBJEXT): ../src/$(am__dirstamp) \
@@ -859,6 +867,7 @@ distclean-compile:
 @AMDEP_TRUE@@am__include@ @am__quote@../src/$(DEPDIR)/s2s_keyring.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@../src/$(DEPDIR)/s2s_transport.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@../src/$(DEPDIR)/schemas.Po@am__quote@ # am--include-marker
+@AMDEP_TRUE@@am__include@ @am__quote@../src/$(DEPDIR)/secure_hex.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@../src/$(DEPDIR)/server_auth.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@../src/$(DEPDIR)/server_autopilot.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@../src/$(DEPDIR)/server_bank.Po@am__quote@ # am--include-marker
@@ -1102,6 +1111,7 @@ distclean: distclean-am
 	-rm -f ../src/$(DEPDIR)/s2s_keyring.Po
 	-rm -f ../src/$(DEPDIR)/s2s_transport.Po
 	-rm -f ../src/$(DEPDIR)/schemas.Po
+	-rm -f ../src/$(DEPDIR)/secure_hex.Po
 	-rm -f ../src/$(DEPDIR)/server_auth.Po
 	-rm -f ../src/$(DEPDIR)/server_autopilot.Po
 	-rm -f ../src/$(DEPDIR)/server_bank.Po
@@ -1231,6 +1241,7 @@ maintainer-clean: maintainer-clean-am
 	-rm -f ../src/$(DEPDIR)/s2s_keyring.Po
 	-rm -f ../src/$(DEPDIR)/s2s_transport.Po
 	-rm -f ../src/$(DEPDIR)/schemas.Po
+	-rm -f ../src/$(DEPDIR)/secure_hex.Po
 	-rm -f ../src/$(DEPDIR)/server_auth.Po
 	-rm -f ../src/$(DEPDIR)/server_autopilot.Po
 	-rm -f ../src/$(DEPDIR)/server_bank.Po

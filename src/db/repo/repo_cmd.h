@@ -177,7 +177,9 @@ long long h_get_config_int_unlocked (db_t *db,
                                      long long default_value);
 
 
-void h_generate_hex_uuid (char *buffer, size_t buffer_size);
+/* Fills `buffer` (>= 33 bytes) with 32 secure lowercase hex chars.
+   Returns 0 on success; on failure writes an empty string and returns -1. */
+int h_generate_hex_uuid (char *buffer, size_t buffer_size);
 int calculate_fees (db_t *db,
                     const char *tx_type,
                     long long base_amount,
