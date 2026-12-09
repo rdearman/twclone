@@ -161,7 +161,11 @@ cmd_sys_cluster_seed_illegal_goods (client_ctx_t *ctx, json_t *root)
 int
 play_login (const char *user, const char *pass, int *pid)
 {
-  LOGD ("[play_login] Attempting login for user: %s", user);
+  {
+    char safe_user[256];
+    server_log_sanitize (user, safe_user, sizeof (safe_user));
+    LOGD ("[play_login] Attempting login for user: %s", safe_user);
+  }
   if (!user || !pass)
     {
       LOGD

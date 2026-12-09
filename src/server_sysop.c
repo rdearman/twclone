@@ -863,24 +863,37 @@ int cmd_sysop_logs_tail(client_ctx_t *ctx, json_t *root) {
         return 0;
     }
 
-    char cmd[1024];
-    snprintf(cmd, sizeof(cmd), "tail -n 50 %s", path);
-
-    FILE *pipe = popen(cmd, "r");
-    if (!pipe) {
+    /* SEC-007: read the file directly (bounded) instead of shelling out. */
+    FILE *fp = fopen(path, "r");
+    if (!fp) {
         send_response_error(ctx, root, 1503, "Failed to read log file");
         return 0;
     }
 
-    json_t *lines = json_array();
-    char line_buf[2048];
-    while (fgets(line_buf, sizeof(line_buf), pipe)) {
-        size_t len = strlen(line_buf);
-        if (len > 0 && line_buf[len-1] == '\n') line_buf[len-1] = '\0';
-        if (len > 1 && line_buf[len-2] == '\r') line_buf[len-2] = '\0';
-        json_array_append_new(lines, json_string(line_buf));
+    enum { TAIL_LINES = 50, LINE_MAX = 2048 };
+    char ring[TAIL_LINES][LINE_MAX];
+    int next = 0;
+    int total = 0;
+    char line[LINE_MAX];
+
+    while (fgets(line, sizeof(line), fp)) {
+        size_t len = strlen(line);
+        if (len > 0 && line[len - 1] == '\n') line[len - 1] = '\0';
+        if (len > 1 && line[len - 2] == '\r') line[len - 2] = '\0';
+        strncpy(ring[next], line, LINE_MAX - 1);
+        ring[next][LINE_MAX - 1] = '\0';
+        next = (next + 1) % TAIL_LINES;
+        total++;
     }
-    pclose(pipe);
+    fclose(fp);
+
+    json_t *lines = json_array();
+    int start = (total < TAIL_LINES) ? 0 : next;
+    int n = (total < TAIL_LINES) ? total : TAIL_LINES;
+    for (int i = 0; i < n; i++) {
+        int idx = (start + i) % TAIL_LINES;
+        json_array_append_new(lines, json_string(ring[idx]));
+    }
 
     json_t *resp = json_object();
     json_object_set_new(resp, "lines", lines);

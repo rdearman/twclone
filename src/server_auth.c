@@ -26,6 +26,7 @@
 #include "game_db.h"
 #include "repo_player_settings.h"
 #include "server_log.h"
+#include "server_ratelimit.h"
 #include "db/db_api.h"
 #include "db/sql_driver.h"
 
@@ -184,7 +185,32 @@ cmd_auth_login (client_ctx_t *ctx, json_t *root)
       return 0;
     }
 
-  LOGD ("[auth.login] Attempting login for user: %s", name);	// Do not log password
+  /* Connection-independent auth throttling (SEC-004). */
+  {
+    uint32_t ip = ctx->peer.sin_addr.s_addr;
+    uint64_t acct = ratelimit_account_hash (name);
+    int retry = 0;
+    if (!ratelimit_ip_auth_check (ip, &retry))
+      {
+	send_response_refused_steal (ctx, root, ERR_RATE_LIMITED,
+				     "Too many authentication attempts; retry later",
+				     NULL);
+	return 0;
+      }
+    if (!ratelimit_account_auth_check (acct, &retry))
+      {
+	send_response_refused_steal (ctx, root, ERR_RATE_LIMITED,
+				     "Too many authentication attempts for this account; retry later",
+				     NULL);
+	return 0;
+      }
+  }
+
+  {
+    char safe_name[256];
+    server_log_sanitize (name, safe_name, sizeof (safe_name));
+    LOGD ("[auth.login] Attempting login for user: %s", safe_name);	// Do not log password
+  }
   int pid = 0;
 
 
@@ -195,6 +221,8 @@ cmd_auth_login (client_ctx_t *ctx, json_t *root)
 
   if (auth_rc == AUTH_OK)
     {
+      ratelimit_ip_auth_success (ctx->peer.sin_addr.s_addr);
+      ratelimit_account_auth_success (ratelimit_account_hash (name));
       if (h_player_is_npc (db, pid))
 	{
 	  send_response_error (ctx, root, ERR_IS_NPC, "NPC login denied");
@@ -316,6 +344,8 @@ cmd_auth_login (client_ctx_t *ctx, json_t *root)
     }
   else
     {
+      ratelimit_ip_auth_failure (ctx->peer.sin_addr.s_addr);
+      ratelimit_account_auth_failure (ratelimit_account_hash (name));
       send_response_error (ctx, root, AUTH_ERR_INVALID_CRED, "Invalid login");
     }
   return 0;
@@ -353,6 +383,19 @@ cmd_auth_register (client_ctx_t *ctx, json_t *root)
       return 0;
     }
 
+  /* Connection-independent throttling (SEC-004): bound registration volume
+     from a single source so account enumeration/farming is slowed. */
+  {
+    int retry = 0;
+    if (!ratelimit_ip_auth_check (ctx->peer.sin_addr.s_addr, &retry))
+      {
+	send_response_refused_steal (ctx, root, ERR_RATE_LIMITED,
+				     "Too many registration attempts; retry later",
+				     NULL);
+	return 0;
+      }
+  }
+
   /* New players enter through the canonical Federation starting sector.
    * Existing accounts retain their persisted location on login. */
   int spawn_sid = 1;
@@ -366,6 +409,7 @@ cmd_auth_register (client_ctx_t *ctx, json_t *root)
   // Check if username exists first
   int exists = 0;
   if (repo_auth_check_username_exists(db, name, &exists) == 0 && exists) {
+      ratelimit_ip_auth_failure (ctx->peer.sin_addr.s_addr);
       send_response_error(ctx, root, ERR_NAME_TAKEN, "Username already exists");
       return 0;
   }
@@ -484,6 +528,7 @@ cmd_auth_register (client_ctx_t *ctx, json_t *root)
     }
 
   ctx->player_id = pid;
+  ratelimit_ip_auth_success (ctx->peer.sin_addr.s_addr);
   json_t *resp_data = json_object ();
 
 

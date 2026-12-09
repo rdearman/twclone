@@ -1,6 +1,7 @@
 #ifndef SERVER_LOG_H
 #define SERVER_LOG_H
 #include <stdarg.h>
+#include <stddef.h>
 #include <syslog.h>
 #ifdef __cplusplus
 extern "C"
@@ -29,6 +30,10 @@ extern "C"
   void server_log_close (void);
 /* Get current log path (for tailing) */
   const char *server_log_get_path (void);
+/* Sanitize an untrusted string for logging: control characters (including
+   newline, CR, ESC and DEL) are rendered as \xNN escapes so log lines cannot
+   be injected or terminals abused. Writes a NUL-terminated result into out. */
+  void server_log_sanitize (const char *in, char *out, size_t out_size);
 /* Core + convenience */
   void server_log_printf (int priority, const char *fmt, ...)
     __attribute__((format (printf, 2, 3)));

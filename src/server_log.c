@@ -245,6 +245,45 @@ server_log_get_path (void)
 }
 
 
+void
+server_log_sanitize (const char *in, char *out, size_t out_size)
+{
+  static const char hexd[] = "0123456789abcdef";
+
+  if (!out || out_size == 0)
+    {
+      return;
+    }
+  if (!in)
+    {
+      out[0] = '\0';
+      return;
+    }
+
+  size_t w = 0;
+  for (const unsigned char *p = (const unsigned char *)in; *p; p++)
+    {
+      unsigned char c = *p;
+      if (c < 0x20 || c == 0x7f)
+        {
+          if (w + 4 >= out_size)
+            break;
+          out[w++] = '\\';
+          out[w++] = 'x';
+          out[w++] = hexd[c >> 4];
+          out[w++] = hexd[c & 0x0f];
+        }
+      else
+        {
+          if (w + 1 >= out_size)
+            break;
+          out[w++] = (char)c;
+        }
+    }
+  out[w] = '\0';
+}
+
+
 /* ---- emitters ---- */
 void
 server_log_vprintf (int priority, const char *fmt, va_list ap)

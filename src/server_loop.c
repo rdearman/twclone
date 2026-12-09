@@ -57,6 +57,7 @@
 #include "server_bank.h"
 #include "server_cron.h"
 #include "repo_cmd.h"
+#include "server_ratelimit.h"
 #include "db/db_api.h"
 #include "db/sql_driver.h"
 #include "server_sysop.h"
@@ -667,22 +668,9 @@ static const command_entry_t k_command_registry[] = {
   {"port.upgrade", cmd_port_upgrade, "Upgrade port commodity capacity", schema_port_upgrade, 0, false, NULL},
   {"combat.attack.port", cmd_combat_attack_port, "Attack a StarPort", schema_combat_attack_port, 0, false, NULL},
   {"port.status", cmd_trade_port_info, "Port status", schema_port_status, 0, false, NULL},
-  {"s2s.event.relay", cmd_s2s_event_relay, "S2S event relay",
-   schema_placeholder, CMD_FLAG_HIDDEN, false, NULL},
-  {"s2s.event_relay", cmd_s2s_event_relay, "S2S event relay",
-   schema_placeholder, CMD_FLAG_HIDDEN, false, NULL},
-  {"s2s.planet.genesis", cmd_s2s_planet_genesis, "S2S planet genesis",
-   schema_placeholder, 0, false, NULL},
-  {"s2s.planet_genesis", cmd_s2s_planet_genesis, "S2S planet genesis",
-   schema_placeholder, 0, false, NULL},
-  {"s2s.planet.transfer", cmd_s2s_planet_transfer, "S2s planet transfer",
-   schema_placeholder, CMD_FLAG_HIDDEN, false, NULL},
-  {"s2s.player.migrate", cmd_s2s_player_migrate, "S2S player migrate",
-   schema_placeholder, CMD_FLAG_HIDDEN, false, NULL},
-  {"s2s.port.restock", cmd_s2s_port_restock, "S2S port restock",
-   schema_placeholder, CMD_FLAG_HIDDEN, false, NULL},
-  {"s2s.replication.heartbeat", cmd_s2s_replication_heartbeat,
-   "S2S replication heartbeat", schema_placeholder, CMD_FLAG_HIDDEN, false, NULL},
+  /* SEC-005: S2S command handlers are not registered on the public command
+     path. S2S traffic is handled exclusively by the loopback key-authenticated
+     transport (server_s2s_dispatch), never by player dispatch. */
   {"sector.info", cmd_move_describe_sector, "Describe current sector",
    schema_sector_info, 0, false, NULL},
   {"sector.mine_disrupt", cmd_sector_mine_disrupt, "Disrupt (remove) owned mines",
@@ -1689,6 +1677,11 @@ connection_thread (void *arg)
       if (read_len < 0)
         break;
       if (!request_rate_allow (ctx))
+        {
+          send_response_error (ctx, NULL, ERR_RATE_LIMITED, "Request rate limit exceeded");
+          break;
+        }
+      if (!ratelimit_ip_request (ctx->peer.sin_addr.s_addr))
         {
           send_response_error (ctx, NULL, ERR_RATE_LIMITED, "Request rate limit exceeded");
           break;

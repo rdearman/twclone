@@ -14,13 +14,13 @@
       "name": "S2S Event Relay (Blocked)",
       "command": "s2s.event_relay",
       "user": "s2s_block_user",
-      "expect": { "status": "refused" }
+      "expect": { "status": "error" }
     },
     {
       "name": "S2S Planet Genesis (Blocked)",
       "command": "s2s.planet_genesis",
       "user": "s2s_block_user",
-      "expect": { "status": "refused" }
+      "expect": { "status": "error" }
     }
   ]
 }

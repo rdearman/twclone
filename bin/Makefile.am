@@ -55,6 +55,7 @@ bigbang_LDADD = -ljansson -lpq -lcrypto -lpthread -lm -lreadline -lhistory $(ser
 server_SOURCES = \
 	../src/common.c \
 	../src/secure_hex.c \
+	../src/server_ratelimit.c \
 	../src/password_hash.c \
 	../src/db/db_api.c \
 	../src/db/sql_driver.c \

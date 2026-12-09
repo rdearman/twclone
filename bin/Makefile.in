@@ -121,9 +121,9 @@ bigbang_DEPENDENCIES = $(am__DEPENDENCIES_1)
 bigbang_LINK = $(CCLD) $(AM_CFLAGS) $(CFLAGS) $(bigbang_LDFLAGS) \
 	$(LDFLAGS) -o $@
 am_server_OBJECTS = ../src/common.$(OBJEXT) \
-	../src/secure_hex.$(OBJEXT) ../src/password_hash.$(OBJEXT) \
-	../src/db/db_api.$(OBJEXT) ../src/db/sql_driver.$(OBJEXT) \
-	../src/db/pg/db_pg.$(OBJEXT) \
+	../src/secure_hex.$(OBJEXT) ../src/server_ratelimit.$(OBJEXT) \
+	../src/password_hash.$(OBJEXT) ../src/db/db_api.$(OBJEXT) \
+	../src/db/sql_driver.$(OBJEXT) ../src/db/pg/db_pg.$(OBJEXT) \
 	../src/db/mysql/db_mysql.$(OBJEXT) ../src/game_db.$(OBJEXT) \
 	../src/db/repo/repo_cmd.$(OBJEXT) \
 	../src/db/repo/repo_cmds.$(OBJEXT) \
@@ -233,6 +233,7 @@ am__depfiles_remade = ../src/$(DEPDIR)/bigbang_pg_main.Po \
 	../src/$(DEPDIR)/server_players.Po \
 	../src/$(DEPDIR)/server_police.Po \
 	../src/$(DEPDIR)/server_ports.Po \
+	../src/$(DEPDIR)/server_ratelimit.Po \
 	../src/$(DEPDIR)/server_s2s.Po \
 	../src/$(DEPDIR)/server_sector_notices.Po \
 	../src/$(DEPDIR)/server_ships.Po \
@@ -461,6 +462,7 @@ bigbang_LDADD = -ljansson -lpq -lcrypto -lpthread -lm -lreadline -lhistory $(ser
 server_SOURCES = \
 	../src/common.c \
 	../src/secure_hex.c \
+	../src/server_ratelimit.c \
 	../src/password_hash.c \
 	../src/db/db_api.c \
 	../src/db/sql_driver.c \
@@ -662,6 +664,8 @@ bigbang$(EXEEXT): $(bigbang_OBJECTS) $(bigbang_DEPENDENCIES) $(EXTRA_bigbang_DEP
 	@rm -f bigbang$(EXEEXT)
 	$(AM_V_CCLD)$(bigbang_LINK) $(bigbang_OBJECTS) $(bigbang_LDADD) $(LIBS)
 ../src/secure_hex.$(OBJEXT): ../src/$(am__dirstamp) \
+	../src/$(DEPDIR)/$(am__dirstamp)
+../src/server_ratelimit.$(OBJEXT): ../src/$(am__dirstamp) \
 	../src/$(DEPDIR)/$(am__dirstamp)
 ../src/password_hash.$(OBJEXT): ../src/$(am__dirstamp) \
 	../src/$(DEPDIR)/$(am__dirstamp)
@@ -891,6 +895,7 @@ distclean-compile:
 @AMDEP_TRUE@@am__include@ @am__quote@../src/$(DEPDIR)/server_players.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@../src/$(DEPDIR)/server_police.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@../src/$(DEPDIR)/server_ports.Po@am__quote@ # am--include-marker
+@AMDEP_TRUE@@am__include@ @am__quote@../src/$(DEPDIR)/server_ratelimit.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@../src/$(DEPDIR)/server_s2s.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@../src/$(DEPDIR)/server_sector_notices.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@../src/$(DEPDIR)/server_ships.Po@am__quote@ # am--include-marker
@@ -1135,6 +1140,7 @@ distclean: distclean-am
 	-rm -f ../src/$(DEPDIR)/server_players.Po
 	-rm -f ../src/$(DEPDIR)/server_police.Po
 	-rm -f ../src/$(DEPDIR)/server_ports.Po
+	-rm -f ../src/$(DEPDIR)/server_ratelimit.Po
 	-rm -f ../src/$(DEPDIR)/server_s2s.Po
 	-rm -f ../src/$(DEPDIR)/server_sector_notices.Po
 	-rm -f ../src/$(DEPDIR)/server_ships.Po
@@ -1265,6 +1271,7 @@ maintainer-clean: maintainer-clean-am
 	-rm -f ../src/$(DEPDIR)/server_players.Po
 	-rm -f ../src/$(DEPDIR)/server_police.Po
 	-rm -f ../src/$(DEPDIR)/server_ports.Po
+	-rm -f ../src/$(DEPDIR)/server_ratelimit.Po
 	-rm -f ../src/$(DEPDIR)/server_s2s.Po
 	-rm -f ../src/$(DEPDIR)/server_sector_notices.Po
 	-rm -f ../src/$(DEPDIR)/server_ships.Po
