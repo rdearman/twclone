@@ -532,9 +532,8 @@ INSERT INTO engine_offset(key, last_event_id, last_event_ts) VALUES ('events', 0
 ON CONFLICT (key) DO NOTHING;
 
 -- S2S Keys
-INSERT INTO s2s_keys(key_id, key_b64, is_default_tx, active, created_ts)
-VALUES ('k0', 'c3VwZXJzZWNyZXRrZXlzZWNyZXRrZXlzZWNyZXQxMjM0NTY3OA==', TRUE, TRUE, CURRENT_TIMESTAMP)
-ON CONFLICT (key_id) DO NOTHING;
+-- The S2S shared key is provisioned by 195_provision_s2s_key.sql with fresh
+-- 256-bit entropy. No hardcoded seed key is installed here.
 
 -- Config: Escape Pod Ship Type (placeholder, updated by bigbang after ship types are loaded)
 INSERT INTO config (key, value, type)

@@ -83,7 +83,8 @@
       "191_ferengi_destruction_rewards.sql",
       "192_v3_approved_slave_unrest_rules.sql",
       "193_v3_photon_ship_disablement.sql",
-      "194_invalidate_sessions.sql"
+      "194_invalidate_sessions.sql",
+      "195_provision_s2s_key.sql"
     ],
     "diagnostics": [
       "130_insurance_ledger_invariants.sql",
@@ -835,6 +836,13 @@
     {
       "name": "194_invalidate_sessions.sql",
       "subsystem": "auth",
+      "required": true,
+      "v3_only": true,
+      "diagnostic": false
+    },
+    {
+      "name": "195_provision_s2s_key.sql",
+      "subsystem": "s2s",
       "required": true,
       "v3_only": true,
       "diagnostic": false

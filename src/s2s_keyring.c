@@ -116,58 +116,38 @@ s2s_load_default_key (db_t *db, s2s_key_t *out_key)
       return 0;
     }
 
-  /* DB lookup */
-  for (int attempt = 0; attempt < 2; attempt++)
+  /* DB lookup: migration 195_provision_s2s_key.sql provisions a random key
+     during BigBang, so a healthy install always has an active key here. */
+  char kid[128];
+  char kb64[512];
+
+  if (repo_s2s_get_default_key
+      (db, kid, sizeof (kid), kb64, sizeof (kb64)) == 0)
     {
-      char kid[128];
-      char kb64[512];
+      memset (out_key, 0, sizeof (*out_key));
+      snprintf (out_key->key_id, sizeof (out_key->key_id), "%s", kid);
 
-      if (repo_s2s_get_default_key
-	  (db, kid, sizeof (kid), kb64, sizeof (kb64)) == 0)
+      size_t key_len = 0;
+
+      if (b64_decode_strict (kb64,
+			     out_key->key,
+			     sizeof (out_key->key),
+			     &key_len) != 0 || key_len == 0)
 	{
-	  memset (out_key, 0, sizeof (*out_key));
-	  snprintf (out_key->key_id, sizeof (out_key->key_id), "%s", kid);
-
-	  size_t key_len = 0;
-
-	  if (b64_decode_strict (kb64,
-				 out_key->key,
-				 sizeof (out_key->key),
-				 &key_len) != 0 || key_len == 0)
-	    {
-	      LOGE ("[s2s] base64 decode failed for key_id='%s'\n",
-		    out_key->key_id);
-	      return -1;
-	    }
-
-	  out_key->key_len = key_len;
-	  return 0;
+	  LOGE ("[s2s] base64 decode failed for key_id='%s'\n",
+		out_key->key_id);
+	  return -1;
 	}
 
-      /* No active key found */
-      if (attempt == 0)
-	{
-	  /* Attempt generation/recovery once */
-	  const char *new_key_id = "default_auto_gen_1";
-	  const char *new_key_b64 =
-	    "MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTI=";
-
-
-	  if (s2s_keyring_generate_key (db, new_key_id, new_key_b64) != 0)
-	    {
-	      LOGE
-		("[s2s] FATAL: S2S key generation failed. Cannot proceed.\n");
-	      return -1;
-	    }
-
-	  /* loop and retry */
-	  continue;
-	}
-
-      /* Second attempt also found nothing */
-      return -1;
+      out_key->key_len = key_len;
+      return 0;
     }
 
+  /* No active key found: fail closed rather than installing a predictable
+     hardcoded key. Provision one via migration 195 or the S2S_KEY_B64 /
+     S2S_KEY_ID environment override. */
+  LOGE
+    ("[s2s] FATAL: no active S2S key found; provision one via migration or S2S_KEY_B64\n");
   return -1;
 }
 
