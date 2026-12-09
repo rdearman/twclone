@@ -376,6 +376,9 @@ def main(argv=None):
                                       encoding="utf-8")
 
     env = os.environ.copy()
+    # The disposable QA server exercises many auth flows from loopback; disable
+    # the production connection-independent rate limiter for the harness.
+    env["TWCLONE_RL_ENABLED"] = "0"
     if password:
         env["PGPASSWORD"] = password
     else:

@@ -1,13 +1,14 @@
 #include "server_ratelimit.h"
 
 #include <pthread.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
 #define RL_MAX_ENTRIES 4096
 #define RL_REQ_WINDOW_SEC 60
-#define RL_MAX_REQ_PER_WINDOW 300
-#define RL_AUTH_FAIL_THRESHOLD 5
+#define RL_MAX_REQ_PER_WINDOW 1000
+#define RL_AUTH_FAIL_THRESHOLD 10
 #define RL_BACKOFF_BASE_SEC 30
 #define RL_BACKOFF_MAX_SEC 3600
 
@@ -25,6 +26,21 @@ typedef struct
 
 static rl_entry_t g_rl[RL_MAX_ENTRIES];
 static pthread_mutex_t g_rl_mu = PTHREAD_MUTEX_INITIALIZER;
+static int g_enabled = -1;   /* -1 = unset */
+
+/* TWCLONE_RL_ENABLED=0 disables connection-independent rate limiting entirely
+   (used by the disposable QA/regression harness). Default: enabled. */
+static int
+ratelimit_enabled(void)
+{
+  if (g_enabled < 0)
+    {
+      const char *v = getenv("TWCLONE_RL_ENABLED");
+      g_enabled = (v && (strcmp(v, "0") == 0 || strcmp(v, "off") == 0
+                         || strcmp(v, "false") == 0)) ? 0 : 1;
+    }
+  return g_enabled;
+}
 
 static rl_entry_t *
 find_entry(uint32_t ip, uint64_t account_hash, time_t now, int create)
@@ -89,6 +105,8 @@ int
 ratelimit_ip_request(uint32_t ip)
 {
   int allow = 1;
+  if (!ratelimit_enabled())
+    return 1;
   pthread_mutex_lock(&g_rl_mu);
   time_t now = time(NULL);
   rl_entry_t *e = find_entry(ip, 0, now, 1);
@@ -114,6 +132,8 @@ ratelimit_ip_auth_check(uint32_t ip, int *retry_after)
   int allow = 1;
   if (retry_after)
     *retry_after = 0;
+  if (!ratelimit_enabled())
+    return 1;
   pthread_mutex_lock(&g_rl_mu);
   time_t now = time(NULL);
   rl_entry_t *e = find_entry(ip, 0, now, 0);
@@ -130,6 +150,8 @@ ratelimit_ip_auth_check(uint32_t ip, int *retry_after)
 void
 ratelimit_ip_auth_failure(uint32_t ip)
 {
+  if (!ratelimit_enabled())
+    return;
   pthread_mutex_lock(&g_rl_mu);
   time_t now = time(NULL);
   rl_entry_t *e = find_entry(ip, 0, now, 1);
@@ -145,6 +167,8 @@ ratelimit_ip_auth_failure(uint32_t ip)
 void
 ratelimit_ip_auth_success(uint32_t ip)
 {
+  if (!ratelimit_enabled())
+    return;
   pthread_mutex_lock(&g_rl_mu);
   rl_entry_t *e = find_entry(ip, 0, time(NULL), 0);
   if (e)
@@ -161,6 +185,8 @@ ratelimit_account_auth_check(uint64_t account_hash, int *retry_after)
   int allow = 1;
   if (retry_after)
     *retry_after = 0;
+  if (!ratelimit_enabled())
+    return 1;
   pthread_mutex_lock(&g_rl_mu);
   time_t now = time(NULL);
   rl_entry_t *e = find_entry(0, account_hash, now, 0);
@@ -177,6 +203,8 @@ ratelimit_account_auth_check(uint64_t account_hash, int *retry_after)
 void
 ratelimit_account_auth_failure(uint64_t account_hash)
 {
+  if (!ratelimit_enabled())
+    return;
   pthread_mutex_lock(&g_rl_mu);
   time_t now = time(NULL);
   rl_entry_t *e = find_entry(0, account_hash, now, 1);
@@ -192,6 +220,8 @@ ratelimit_account_auth_failure(uint64_t account_hash)
 void
 ratelimit_account_auth_success(uint64_t account_hash)
 {
+  if (!ratelimit_enabled())
+    return;
   pthread_mutex_lock(&g_rl_mu);
   rl_entry_t *e = find_entry(0, account_hash, time(NULL), 0);
   if (e)

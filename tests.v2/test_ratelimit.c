@@ -10,15 +10,15 @@ main(void)
 
   /* 1. Per-IP request budget: exactly the window budget is allowed. */
   int allowed = 0;
-  for (int i = 0; i < 300; i++)
+  for (int i = 0; i < 1000; i++)
     allowed += ratelimit_ip_request(ip);
-  if (allowed != 300)
+  if (allowed != 1000)
     return 1;
   if (ratelimit_ip_request(ip))
     return 2;
 
   /* 2. Auth failure backoff: threshold failures block with a retry window. */
-  for (int i = 0; i < 5; i++)
+  for (int i = 0; i < 10; i++)
     ratelimit_ip_auth_failure(ip);
   int retry = 0;
   if (ratelimit_ip_auth_check(ip, &retry))
@@ -39,7 +39,7 @@ main(void)
 
   /* 5. Per-account backoff. */
   uint64_t acct = ratelimit_account_hash("victim");
-  for (int i = 0; i < 5; i++)
+  for (int i = 0; i < 10; i++)
     ratelimit_account_auth_failure(acct);
   if (ratelimit_account_auth_check(acct, &retry))
     return 8;
