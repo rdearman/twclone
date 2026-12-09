@@ -1,7 +1,16 @@
--- SEC-001: Invalidate every session token issued before the secure-token fix.
--- Pre-fix session tokens were derived from the libc rand() PRNG seeded with
--- time(NULL) and are considered forgeable. Deleting all rows forces every
--- player (including SysOp) to authenticate again and receive a token from the
--- cryptographically secure generator. Player accounts, passwords and gameplay
--- state are preserved; only the session table is cleared.
-DELETE FROM sessions;
+-- SEC-001: invalidate every session token issued before the secure-token fix.
+--
+-- One-time migration: a schema_migrations ledger records that this ran, so
+-- subsequent deployments never re-invalidate newly issued (secure) sessions.
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    name text PRIMARY KEY,
+    applied_at timestamptz NOT NULL DEFAULT now()
+);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM schema_migrations WHERE name = '194_invalidate_sessions') THEN
+    DELETE FROM sessions;
+    INSERT INTO schema_migrations (name) VALUES ('194_invalidate_sessions');
+  END IF;
+END $$;
