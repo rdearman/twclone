@@ -46,16 +46,26 @@ def github_enabled(env=os.environ):
     return env.get(required[0], "false").lower() == "true" and all(env.get(k) for k in required[1:])
 
 
+def _literal_block(text):
+    """Render untrusted text literally so player content cannot inject
+    Markdown, HTML or @mentions into the published issue."""
+    t = str(text or "")
+    # Replace backticks so the content cannot terminate the enclosing fence.
+    t = t.replace("`", "'")
+    return "```text\n" + t + "\n```"
+
+
 def issue_content(row):
     report_id, player_id, kind, subject, description, expected, actual, steps, diagnostics, client, version, build, protocol = row
     label = "Bug" if kind == "bug" else "Suggestion"
     safe_subject = " ".join(str(subject).split())[:100]
     title = f"[V3][{client.title()}][{label}] {safe_subject}"
-    body = [f"## Player description\n{description}"]
+    body = [f"## Player description\n{_literal_block(description)}"]
     if kind == "bug":
-        body += [f"## Expected behaviour\n{expected}", f"## Actual behaviour\n{actual}"]
+        body += [f"## Expected behaviour\n{_literal_block(expected)}",
+                 f"## Actual behaviour\n{_literal_block(actual)}"]
     if steps:
-        body.append(f"## Reproduction steps\n{steps}")
+        body.append(f"## Reproduction steps\n{_literal_block(steps)}")
     body += [f"## Versions\n- Client: {client} {version}\n- Build: {build}\n- Protocol: {protocol}",
              "## Sanitised diagnostics\n```json\n" + json.dumps(diagnostics, ensure_ascii=True, indent=2) + "\n```",
              f"<!-- twclone-report-id:{report_id} -->"]
