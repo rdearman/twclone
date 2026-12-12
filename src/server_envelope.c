@@ -346,10 +346,8 @@ cmd_system_schema_list (client_ctx_t *ctx, json_t *root)
 
 
 static int
-send_all (int fd, const char *buf, size_t len)
+send_all_to_client (client_ctx_t *ctx, int fd, const char *buf, size_t len)
 {
-  client_ctx_t *ctx = g_ctx_for_send;
-
   if (ctx && ctx->is_tls && ctx->ssl_conn)
     {
       /* TLS write path */
@@ -448,14 +446,15 @@ make_base_envelope (json_t *req, const char *type)
 }
 
 
-void
-send_all_json (int fd, json_t *obj)
+static void
+send_all_json_with_context (client_ctx_t *ctx, int fd, json_t *obj,
+                            int count_response)
 {
   static pthread_mutex_t write_mu = PTHREAD_MUTEX_INITIALIZER;
   pthread_mutex_lock (&write_mu);
-  if (g_ctx_for_send)
+  if (ctx && count_response)
     {
-      g_ctx_for_send->responses_sent++;
+      ctx->responses_sent++;
     }
   
   char *s;
@@ -478,12 +477,26 @@ send_all_json (int fd, json_t *obj)
         }
       else
         {
-          (void) send_all (fd, s, strlen (s));
-          (void) send_all (fd, "\n", 1);
+          (void) send_all_to_client (ctx, fd, s, strlen (s));
+          (void) send_all_to_client (ctx, fd, "\n", 1);
         }
       free (s);
     }
   pthread_mutex_unlock (&write_mu);
+}
+
+void
+send_all_json (int fd, json_t *obj)
+{
+  send_all_json_with_context (g_ctx_for_send, fd, obj, 1);
+}
+
+void
+send_all_json_to_client (client_ctx_t *ctx, json_t *obj)
+{
+  if (!ctx)
+    return;
+  send_all_json_with_context (ctx, ctx->fd, obj, 0);
 }
 
 
@@ -1033,7 +1046,7 @@ send_player_event (client_ctx_t *ctx, const char *event_id,
     json_object_set_new (meta, "cursor", json_string (cursor));
   json_object_set_new (env, "meta", meta);
   sanitize_json_strings (env);
-  send_all_json (ctx->fd, env);
+  send_all_json_to_client (ctx, env);
   json_decref (env);
 }
 

@@ -119,5 +119,8 @@ int cmd_system_schema_list (client_ctx_t * ctx, json_t * root);
 int cmd_system_cmd_list (client_ctx_t * ctx, json_t * root);
 void send_error_json (int fd, int code, const char *msg);
 void send_all_json (int fd, json_t * obj);
+/* Send an unsolicited event through the target client's transport. Unlike
+ * send_all_json(), this does not depend on the request thread's TLS context. */
+void send_all_json_to_client (client_ctx_t *ctx, json_t *obj);
 int j_get_integer (json_t * root, const char *path, int *result);
 #endif

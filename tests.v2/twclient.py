@@ -8,12 +8,14 @@ from typing import Optional, Dict, Any, List
 
 class TWClient:
     def __init__(self, host: str = "localhost", port: int = 1234, timeout: int = 25, 
-                 use_tls: bool = False, tls_skip_verify: bool = False):
+                 use_tls: bool = False, tls_skip_verify: bool = False,
+                 tls_ca_file: Optional[str] = None):
         self.host = host
         self.port = port
         self.timeout = timeout
         self.use_tls = use_tls
         self.tls_skip_verify = tls_skip_verify
+        self.tls_ca_file = tls_ca_file
         self.sock: Optional[socket.socket] = None
         self.session_token: Optional[str] = None
         self.player_id: Optional[int] = None
@@ -31,7 +33,7 @@ class TWClient:
         
         # Wrap with TLS if enabled
         if self.use_tls:
-            context = ssl.create_default_context()
+            context = ssl.create_default_context(cafile=self.tls_ca_file)
             if self.tls_skip_verify:
                 context.check_hostname = False
                 context.verify_mode = ssl.CERT_NONE
