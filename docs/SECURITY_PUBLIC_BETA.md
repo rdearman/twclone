@@ -286,14 +286,29 @@ identifies source commit `06aa8f18afee3c7e04a62c2a6fa3f3224b7bad78`. No
 deployment, credential or database changes were made during Beta 1 RC work.
 
 Security remediation commits `fa55cc4d`, `14a4a368`, `5c53d4b6`,
-`0aae8ebb` and `06aa8f18` are present locally. The repository defines a
-security workflow (`.github/workflows/security.yml`) for secret scanning,
-Semgrep, dependency audits and image scanning. The current GitHub issue states
-and latest CI results could not be checked: the configured `gh` token is
-invalid. The owner reports issues #536–#546 closed and #547 outstanding; this
-status is not independently verified here. SEC-012 remains deferred as
-recorded by the security programme. No completed remediation was reimplemented
-for this release candidate.
+`0aae8ebb` and `06aa8f18` are present locally. GitHub issue records were
+reviewed on 2026-12-12: #536–#546 are closed with remediation summaries, and
+#547 remains open as SEC-012, requesting an expanded audit of economy/banking,
+combat, planetary ownership/resource transfers, corporation permissions,
+integer/quantity handling, concurrency, protocol parsing, clients, AI players
+and SysOp authorization. The closed issue records establish the owners'
+reported remediation/deployment evidence; they do not establish that every
+broader SEC-012 audit area is complete for this RC.
+
+The hosted security workflow on baseline commit `0aae8ebb` completed secret
+scanning, Semgrep and pip-audit successfully. The container-scan job failed
+before running because `aquasecurity/trivy-action@0.28.0` did not resolve.
+The workflow reference has been corrected to the official `v0.28.0` release;
+this source correction requires a subsequent hosted run to establish Trivy
+results. No local Trivy executable was available, so no image-vulnerability
+result is claimed. The source commit is not pushed by this work; a hosted run
+for the corrected workflow remains pending.
+
+The RC's full disposable PostgreSQL regressions exercise high-risk gameplay
+contracts, including transaction, ownership, combat, corporation, protocol
+and ordinary-player SysOp denial cases. These are release regression evidence,
+not a substitute for the broader code audit requested by open issue #547.
+No completed remediation was reimplemented for this release candidate.
 
 The 2026-12-12 Beta 1 RC regression, TLS smoke and disposable 200-turn reset
 results are recorded in [operations](OPERATIONS.md). They establish local
