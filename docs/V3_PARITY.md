@@ -8,9 +8,9 @@ Gameplay rules live in [`V3_GAMEPLAY_SPEC.md`](V3_GAMEPLAY_SPEC.md); wire contra
 
 ## Current regression checkpoint
 
-- Disposable PostgreSQL server regression: **177/177 suites accounted for**. The main 2,500-sector run executed 176 suites: 3,032 passed, 0 failed, 4 TLS cases reported skipped because TLS uses a separate listener. The dedicated TLS suite passed 4/4. Aggregate: **3,036 passed, 0 failed; no suite unexecuted**.
-- Python client: **839 passed**.
-- `tests.v2`: **294 passed, 7 skipped, 227 subtests passed**.
+- Disposable PostgreSQL server regression: **177/177 suites accounted for**. The main 2,500-sector run executed 176 suites: 3,035 passed, 0 failed, 4 TLS cases skipped because TLS uses a separate listener. The dedicated TLS suite passed 4/4. Aggregate: **3,039 passed, 0 failed; no suite unexecuted**.
+- Python client: **840 passed**.
+- `tests.v2`: **299 passed, 2 skipped, 227 subtests passed**. The skips are documented in [`OPERATIONS.md`](OPERATIONS.md#beta-1-rc-verification-2026-12-12).
 - Godot 4.5.2: **106 passed, 0 failed, 8 live-server-only skips** (114 scripts accounted for).
 - Build: `make -j4` succeeded after the approved rules changes.
 
