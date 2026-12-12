@@ -197,7 +197,7 @@ static int
 engine_event_handler_player_trade_v1 (db_t *db, db_res_t *ev_row)
 {
   (void) db;
-  db_error_t err;
+  db_error_t err = { 0 };
   int64_t event_id = db_res_col_i64 (ev_row, 0, &err);
   if (err.code != 0 || event_id <= 0)
     {
