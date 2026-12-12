@@ -36,15 +36,34 @@ jobs:
 
   python-dependency-audit:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [gateway, ai_player, angular_gateway]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: pip-audit
+      - name: Audit ${{ matrix.project }} runtime dependencies
+        shell: bash
         run: |
-          pip install --quiet pip-audit
-          pip-audit --path gateway --require-hashes=false || true
+          set -euo pipefail
+          audit_venv="$RUNNER_TEMP/twclone-${{ matrix.project }}-audit"
+          python -m venv "$audit_venv"
+          "$audit_venv/bin/python" -m pip install --disable-pip-version-check pip-audit
+          case "${{ matrix.project }}" in
+            gateway)
+              "$audit_venv/bin/python" -m pip install --disable-pip-version-check ./gateway
+              ;;
+            ai_player)
+              "$audit_venv/bin/python" -m pip install --disable-pip-version-check -r ai_player/requirements.txt
+              ;;
+            angular_gateway)
+              "$audit_venv/bin/python" -m pip install --disable-pip-version-check -r client/angular_client/gateway/requirements.txt
+              ;;
+          esac
+          "$audit_venv/bin/pip-audit" --local --progress-spinner off
 
   container-scan:
     runs-on: ubuntu-latest

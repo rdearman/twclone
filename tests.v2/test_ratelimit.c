@@ -2,10 +2,15 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
+
+void ratelimit_test_set_time(time_t now);
 
 int
 main(void)
 {
+  unsetenv ("TWCLONE_RL_ENABLED");
+  ratelimit_test_set_time (10000);
   uint32_t ip = 0x01020304;
 
   /* 1. Per-IP request budget: exactly the window budget is allowed. */
@@ -47,6 +52,31 @@ main(void)
   if (!ratelimit_account_auth_check(acct, &retry))
     return 9;
 
-  puts("ratelimit: per-IP budget, auth backoff, clear-on-success and account hash passed.");
+  /* 6. Exhaustion must fail closed rather than silently bypass limits. */
+  for (uint32_t candidate = 100; candidate < 200; candidate++)
+    (void) ratelimit_ip_request (candidate);
+  if (ratelimit_ip_request (0x7f000001))
+    return 10;
+  retry = 0;
+  if (ratelimit_ip_auth_check (0x7f000002, &retry) || retry <= 0)
+    return 11;
+  retry = 0;
+  if (ratelimit_account_auth_check (ratelimit_account_hash ("new-account"),
+                                    &retry)
+      || retry <= 0)
+    return 12;
+
+  /* 7. Stale entries are reclaimed after the deterministic idle TTL. */
+  ratelimit_test_set_time (10061);
+  if (!ratelimit_ip_request (0x7f000003))
+    return 13;
+
+  /* Invalid sentinel keys cannot bypass the bounded state table. */
+  if (ratelimit_ip_request (0))
+    return 14;
+  if (ratelimit_account_auth_check (0, &retry))
+    return 15;
+
+  puts("ratelimit: request budget, auth backoff, account keys, fail-closed saturation, stale-entry recovery passed.");
   return 0;
 }

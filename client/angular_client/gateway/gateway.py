@@ -4,6 +4,7 @@ import logging
 import sys
 import websockets
 import os
+import ipaddress
 
 logging.basicConfig(
     level=logging.INFO,
@@ -15,6 +16,23 @@ logger = logging.getLogger("gateway")
 DEFAULT_HOST = os.environ.get("TW_HOST", "127.0.0.1")
 DEFAULT_PORT = int(os.environ.get("TW_PORT", "1234"))
 LISTEN_PORT = int(os.environ.get("GATEWAY_PORT", "8081"))
+BIND_HOST = os.environ.get("GATEWAY_BIND_HOST", "127.0.0.1")
+ALLOWED_ORIGINS = [None, "http://localhost:4200", "http://127.0.0.1:4200"]
+
+
+def validate_game_target(host, port):
+    """Allow the configured game target, never browser-selected TCP hosts."""
+    return (isinstance(host, str) and host.casefold() == DEFAULT_HOST.casefold()
+            and isinstance(port, int) and not isinstance(port, bool)
+            and port == DEFAULT_PORT)
+
+
+def validate_bind_host(host):
+    """Keep this deprecated development bridge loopback-only."""
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except (ValueError, TypeError):
+        return False
 
 async def tcp_reader(reader, websocket):
     """Reads NDJSON from TCP and forwards to WebSocket."""
@@ -70,7 +88,15 @@ async def ws_handler(websocket):
                 
                 if mtype == "connect":
                     host = data.get("host") or DEFAULT_HOST
-                    port = int(data.get("port") or DEFAULT_PORT)
+                    try:
+                        port = int(data.get("port") or DEFAULT_PORT)
+                    except (TypeError, ValueError):
+                        await websocket.send(json.dumps({"type": "rpc_result", "id": "init", "ok": False, "error": "Invalid game server target"}))
+                        continue
+                    if not validate_game_target(host, port):
+                        logger.warning("Rejected browser-selected game server target")
+                        await websocket.send(json.dumps({"type": "rpc_result", "id": "init", "ok": False, "error": "Only the configured game server is allowed"}))
+                        continue
                     
                     if writer:
                         logger.warning("Reconnecting TCP...")
@@ -134,8 +160,19 @@ async def ws_handler(websocket):
         logger.info("Cleanup complete")
 
 async def main():
-    logger.info(f"Gateway listening on ws://localhost:{LISTEN_PORT}/ws")
-    async with websockets.serve(ws_handler, "0.0.0.0", LISTEN_PORT):
+    if not validate_bind_host(BIND_HOST):
+        raise RuntimeError("The deprecated WebSocket gateway must bind to a loopback address")
+    logger.info(f"Gateway listening on ws://{BIND_HOST}:{LISTEN_PORT}/ws")
+    async with websockets.serve(
+        ws_handler,
+        BIND_HOST,
+        LISTEN_PORT,
+        origins=ALLOWED_ORIGINS,
+        max_size=64 * 1024,
+        max_queue=16,
+        ping_interval=20,
+        ping_timeout=20,
+    ):
         await asyncio.Future()
 
 if __name__ == "__main__":

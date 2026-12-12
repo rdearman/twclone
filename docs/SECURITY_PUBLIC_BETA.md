@@ -35,9 +35,11 @@ environment settings:
 
 Frames are newline-delimited and rejected when oversized or incomplete at the
 deadline. Request rate is actively rejected, not just reported in response
-metadata. The current limiter is per connection; clients can obtain another
-allowance by opening a new connection, bounded by the connection cap. A
-shared per-IP or authenticated-player limiter remains a beta hardening item.
+metadata. The server also applies connection-independent per-IP request limits
+and per-IP plus per-account authentication backoff. These use bounded shared
+state; expired idle entries are reclaimed, active entries are not evicted, and
+requests fail closed if the table is saturated. The dependency scan runs in
+CI for the HTTPS gateway, AI player and deprecated Angular gateway prototype.
 TLS handshakes run in bounded connection workers rather than the accept loop.
 TLS 1.2 or later is required when TLS is enabled.
 
