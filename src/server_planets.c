@@ -203,6 +203,7 @@ cmd_combat_attack_planet (client_ctx_t *ctx, json_t *root)
       send_response_error (ctx, root, ERR_NOT_FOUND, "Planet not found");
       return 0;
     }
+  (void) p_owner_id;
 
   /* Check sector match */
   if (p_sector != current_sector)
@@ -211,72 +212,6 @@ cmd_combat_attack_planet (client_ctx_t *ctx, json_t *root)
 			   "Planet not in current sector");
       return 0;
     }
-
-  /* Capture population policy is derived from the authoritative alignment
-   * bands and population state, never from client-supplied faction claims. */
-  int player_alignment = 0, is_good = 0, is_evil = 0;
-  if (db_player_get_alignment (db, ctx->player_id, &player_alignment) != 0
-      || db_alignment_band_for_value (db, player_alignment, NULL, NULL, NULL,
-                                      &is_good, &is_evil, NULL, NULL) != 0)
-    {
-      send_response_error (ctx, root, ERR_DB,
-                           "Could not determine capture alignment policy");
-      return 0;
-    }
-  json_t *planet_details = NULL;
-  if (db_planet_get_details_json (db, planet_id, &planet_details) != 0
-      || !planet_details)
-    {
-      json_decref (planet_details);
-      send_response_error (ctx, root, ERR_DB,
-                           "Could not determine planetary population");
-      return 0;
-    }
-  json_t *population_type_value = json_object_get (planet_details,
-                                                    "population_type");
-  const char *population_type_value_text = json_is_string (population_type_value)
-    ? json_string_value (population_type_value) : NULL;
-  char population_type[24] = {0};
-  char population_owner_type[32] = {0};
-  json_t *owner_type_value = json_object_get (planet_details, "owner_type");
-  const char *owner_type_text = json_is_string (owner_type_value)
-    ? json_string_value (owner_type_value) : "";
-  if (strlen (owner_type_text) >= sizeof population_owner_type)
-    {
-      json_decref (planet_details);
-      send_response_error (ctx, root, ERR_DB,
-                           "Planet ownership state is invalid");
-      return 0;
-    }
-  snprintf (population_owner_type, sizeof population_owner_type, "%s",
-            owner_type_text);
-  if (!population_type_value_text
-      || strlen (population_type_value_text) >= sizeof population_type)
-    {
-      json_decref (planet_details);
-      send_response_error (ctx, root, ERR_DB,
-                           "Planet population type is unavailable");
-      return 0;
-    }
-  snprintf (population_type, sizeof population_type, "%s",
-            population_type_value_text);
-  json_decref (planet_details);
-  json_t *enslave_value = json_object_get (data, "enslave_colonists");
-  if (is_evil && strcmp (population_type, "COLONIST") == 0
-      && !json_is_boolean (enslave_value))
-    {
-      send_response_error (ctx, root, ERR_MISSING_FIELD,
-                           "Choose whether to retain or enslave the colonists");
-      return 0;
-    }
-  if (json_is_true (enslave_value)
-      && (!is_evil || strcmp (population_type, "COLONIST") != 0))
-    {
-      send_response_error (ctx, root, ERR_PERMISSION_DENIED,
-                           "This attacker cannot enslave this population");
-      return 0;
-    }
-  bool requested_enslavement = is_evil && json_is_true (enslave_value);
 
   /* Only registered Federation assets are enforceable.  The generic
    * incident repository deliberately makes this a no-op for ordinary
@@ -295,7 +230,7 @@ cmd_combat_attack_planet (client_ctx_t *ctx, json_t *root)
   /* Terra protection destroys the active hull through the common loss
    * transaction. Approved destruction policy preserves the player's pod,
    * bank balance, planets, corporate assets and unrelated ships. */
-  if (planet_id == 1 || p_sector == 1)
+  if (planet_id == 1)
     {
       if (destroy_ship_and_handle_side_effects (ctx, ctx->player_id) != 0)
         {
@@ -387,28 +322,21 @@ cmd_combat_attack_planet (client_ctx_t *ctx, json_t *root)
 	(int) floor ((double) p_fighters * (double) pct / 100.0);
     }
 
-  /* Combat resolution */
-  bool attacker_wins = (s_fighters > effective_p_fighters);
+  /* Combat only resolves planetary defenses. Ownership is transferred only
+   * by the explicit, landed-only planet.claim command. */
+  bool defenses_defeated = (s_fighters > effective_p_fighters);
   int ship_loss = 0;
   int planet_loss = 0;
-  bool captured = false;
-
-  if (attacker_wins)
+  if (defenses_defeated)
     {
       ship_loss = effective_p_fighters;
       planet_loss = p_fighters;
-      captured = true;
     }
   else
     {
       ship_loss = s_fighters;
       planet_loss = s_fighters;
-      captured = false;
     }
-
-  bool enslave_colonists = captured && requested_enslavement;
-  bool liberate_slaves = captured && is_good
-    && strcmp (population_type, "SLAVE") == 0;
 
   ship_loss += fighters_absorbed;
 
@@ -472,67 +400,14 @@ cmd_combat_attack_planet (client_ctx_t *ctx, json_t *root)
       return 0;
     }
 
-  /* Update planet */
-  if (captured)
+  /* Fighter losses are settled without changing planet ownership, population,
+   * treasury, inventory, facilities, production or surviving defenses. */
+  if (db_planets_lose_fighters (db, planet_id, planet_loss) != 0)
     {
-      int corp_id = ctx->corp_id;
-      const char *new_type = (corp_id > 0) ? "corporation" : "player";
-      int new_owner = (corp_id > 0) ? corp_id : ctx->player_id;
-
-      if (db_planets_capture (db, planet_id, new_owner, new_type,
-                              enslave_colonists, liberate_slaves,
-                              population_type, p_owner_id,
-                              population_owner_type, p_fighters) != 0)
-        {
-          db_tx_rollback (db, NULL);
-          send_response_error (ctx, root, ERR_DB_BUSY,
-                               "Planet state changed during invasion; no capture was committed");
-          return 0;
-        }
-    }
-  else
-    {
-      if (db_planets_lose_fighters (db, planet_id, planet_loss) != 0)
-        {
-          db_tx_rollback (db, NULL);
-          send_response_error (ctx, root, ERR_DB,
-                               "Could not settle planetary fighter losses");
-          return 0;
-        }
-    }
-
-  /* Combat state and its authoritative journal entries are one settlement.
-   * If event persistence fails, do not leave a capture or fighter loss that
-   * cannot be reconstructed from the event stream. */
-  if (captured)
-    {
-      json_t *cap_evt = json_object ();
-      if (!cap_evt)
-        {
-          db_tx_rollback (db, NULL);
-          send_response_error (ctx, root, ERR_NOMEM,
-                               "Could not build capture event");
-          return 0;
-        }
-      json_object_set_new (cap_evt, "planet_id", json_integer (planet_id));
-      json_object_set_new (cap_evt, "previous_owner",
-                           json_integer (p_owner_id));
-      json_object_set_new (cap_evt, "enslaved_colonists",
-                           json_boolean (enslave_colonists));
-      json_object_set_new (cap_evt, "liberated_slaves",
-                           json_boolean (liberate_slaves));
-      int event_rc = db_log_engine_event ((long long) time (NULL),
-                                          "player.capture_planet.v1", "player",
-                                          ctx->player_id, current_sector,
-                                          cap_evt, db);
-      json_decref (cap_evt);
-      if (event_rc != 0)
-        {
-          db_tx_rollback (db, NULL);
-          send_response_error (ctx, root, ERR_DB,
-                               "Could not persist planet capture event");
-          return 0;
-        }
+      db_tx_rollback (db, NULL);
+      send_response_error (ctx, root, ERR_DB,
+                           "Could not settle planetary fighter losses");
+      return 0;
     }
 
   json_t *atk_evt = json_object ();
@@ -545,7 +420,7 @@ cmd_combat_attack_planet (client_ctx_t *ctx, json_t *root)
     }
   json_object_set_new (atk_evt, "planet_id", json_integer (planet_id));
   json_object_set_new (atk_evt, "result",
-                       json_string (attacker_wins ? "win" : "loss"));
+                       json_string (defenses_defeated ? "win" : "loss"));
   json_object_set_new (atk_evt, "ship_loss", json_integer (ship_loss));
   json_object_set_new (atk_evt, "planet_loss", json_integer (planet_loss));
   int attack_event_rc = db_log_engine_event ((long long) time (NULL),
@@ -576,9 +451,10 @@ cmd_combat_attack_planet (client_ctx_t *ctx, json_t *root)
 		       json_integer (initial_ship_fighters - ship_loss));
   json_object_set_new (resp, "defender_remaining_fighters",
 		       json_integer (p_fighters - planet_loss));
-  json_object_set_new (resp, "captured", json_boolean (captured));
-  json_object_set_new (resp, "enslaved_colonists",
-                       json_boolean (enslave_colonists));
+  json_object_set_new (resp, "captured", json_false ());
+  json_object_set_new (resp, "ownership_changed", json_false ());
+  json_object_set_new (resp, "defenses_defeated",
+                       json_boolean (defenses_defeated));
 
   send_response_ok_take (ctx, root, "combat.attack_planet", &resp);
   return 0;
@@ -733,13 +609,12 @@ h_free_planet_t (planet_t *p)
     }
 }
 
-/* Terra is a public Federation facility. It is identified by its canonical
- * seeded identity: players may inspect and land on it, but landing never
- * grants ownership. */
+/* Earth is protected by its planet identity. Its sector may vary. */
 static bool
 h_is_terra (int planet_id, int planet_sector)
 {
-  return planet_id == 1 && planet_sector == 1;
+  (void) planet_sector;
+  return planet_id == 1;
 }
 
 bool
@@ -1594,10 +1469,6 @@ cmd_planet_land (client_ctx_t *ctx, json_t *root)
     {
       can_land = true;
     }
-  else if (owner_id == 0)
-    {				// unowned
-      can_land = true;
-    }
   else if (owner_type && strcmp (owner_type, "player") == 0)
     {
       if (owner_id == ctx->player_id)
@@ -1660,7 +1531,7 @@ cmd_planet_land (client_ctx_t *ctx, json_t *root)
     }
   /* Terra is publicly inspectable and landable for ordinary/neutral players,
    * but classic TradeWars still refuses landing to evil players. */
-  if (alignment < 0 && planet_sector == 1)
+  if (alignment < 0 && h_is_terra (planet_id, planet_sector))
     {
       free (owner_type);
       send_response_refused_steal (ctx, root, REASON_EVIL_ALIGN,
@@ -1681,10 +1552,9 @@ cmd_planet_land (client_ctx_t *ctx, json_t *root)
                            "Could not prepare planetary defense response.");
       return 0;
     }
-  /* Match the existing combat protection: offensive planet defenses do not
-   * fire in FedSpace (sectors 1-10), and Terra itself remains protected. */
-  bool protected_sector = planet_sector >= 1 && planet_sector <= 10;
-  if (!can_land && planet_id != 1 && !protected_sector)
+  /* A hostile owner does not by itself forbid landing. Resolve defenses first;
+   * if none prevent access, an explicit later claim can change ownership. */
+  if (!can_land && !h_is_terra (planet_id, planet_sector))
     {
       json_t *quasar = NULL;
       defense_rc = h_trigger_atmosphere_quasar_report (db, ctx, planet_id,
@@ -1707,6 +1577,8 @@ cmd_planet_land (client_ctx_t *ctx, json_t *root)
             }
         }
     }
+  if (!can_land && defense_rc == 0)
+    can_land = true;
   if (defense_rc < 0)
     {
       free (owner_type);
@@ -1790,20 +1662,48 @@ cmd_planet_land (client_ctx_t *ctx, json_t *root)
                                            : "Could not revalidate landing state.");
       return 0;
     }
-  bool tx_can_land = false;
-  if (h_is_terra (planet_id, tx_planet_sector))
-    tx_can_land = true;
-  else if (tx_owner_id == 0)
-    tx_can_land = true;
-  else if (tx_owner_type && strcmp (tx_owner_type, "player") == 0)
-    tx_can_land = tx_owner_id == ctx->player_id;
-  else if (tx_owner_type
-           && (strcmp (tx_owner_type, "corp") == 0
-               || strcmp (tx_owner_type, "corporation") == 0))
+  bool tx_can_land = h_is_terra (planet_id, tx_planet_sector)
+    || (tx_owner_type && strcmp (tx_owner_type, "player") == 0
+        && tx_owner_id == ctx->player_id);
+  if (!tx_can_land && tx_owner_type
+      && (strcmp (tx_owner_type, "corp") == 0
+          || strcmp (tx_owner_type, "corporation") == 0))
     {
       char role[64] = {0};
       tx_can_land = repo_corp_check_member_role
         (db, tx_owner_id, ctx->player_id, role, sizeof role) == 0;
+    }
+  /* A non-owner may land only after the hostile defenses which blocked the
+   * preflight are gone. Recheck under the transaction lock to prevent a
+   * concurrent defense refill from authorizing a stale landing. */
+  if (!tx_can_land && !h_is_terra (planet_id, tx_planet_sector))
+    {
+      int current_owner = 0, current_fighters = 0;
+      int current_sector = 0;
+      int current_shields = 0, current_reaction = 0, current_level = 0;
+      bool active_citadel = false;
+      (void) current_owner;
+      if (db_planets_get_attack_info (db, planet_id, &current_sector,
+                                      &current_owner, &current_fighters) != 0
+          || db_planets_get_citadel_defenses_ex (db, planet_id,
+                    &active_citadel, &current_level, &current_shields,
+                    &current_reaction) != 0)
+        {
+          free (tx_owner_type);
+          db_tx_rollback (db, NULL);
+          send_response_error (ctx, root, ERR_DB,
+                               "Could not revalidate planetary defenses.");
+          return 0;
+        }
+      /* Match the actual entry-defense predicates: fighters block entry;
+       * citadel shields block entry only when the level-5 grid is active.
+       * A low-level citadel's stored shield/reaction values do not by
+       * themselves prevent landing when no fighters remain. */
+      tx_can_land = current_sector == tx_player_sector
+        && current_fighters <= 0
+        && !(current_level >= 5 && current_shields > 0);
+      (void) active_citadel;
+      (void) current_reaction;
     }
   free (tx_owner_type);
   if (tx_player_sector != tx_planet_sector || !tx_can_land)
@@ -1837,7 +1737,7 @@ cmd_planet_land (client_ctx_t *ctx, json_t *root)
       return 0;
     }
   if (tx_is_banned
-      || (tx_alignment < 0 && tx_planet_sector == 1))
+      || (tx_alignment < 0 && h_is_terra (planet_id, tx_planet_sector)))
     {
       db_tx_rollback (db, NULL);
       send_response_error_data
@@ -2017,145 +1917,256 @@ cmd_planet_launch (client_ctx_t *ctx, json_t *root)
 }
 
 
-int
-cmd_planet_transfer_ownership (client_ctx_t *ctx, json_t *root)
+static int
+h_planet_claim (client_ctx_t *ctx, json_t *root, int planet_id,
+                const char *requested_owner_type, bool legacy_response)
 {
-  if (ctx->player_id <= 0)
-    {
-      send_response_refused_steal (ctx,
-				   root,
-				   ERR_NOT_AUTHENTICATED,
-				   "Not authenticated", NULL);
-      return 0;
-    }
-
-  json_t *data = json_object_get (root, "data");
-
-
-  if (!data)
-    {
-      send_response_error (ctx, root, ERR_BAD_REQUEST,
-			   "Missing data payload.");
-      return 0;
-    }
-
-  int planet_id = 0;
-  int target_id = 0;
-
-
-  if (!json_get_int_flexible (data, "planet_id", &planet_id)
-      || planet_id <= 0)
-    {
-      send_response_error (ctx,
-			   root,
-			   ERR_INVALID_ARG,
-			   "Missing or invalid 'planet_id'.");
-      return 0;
-    }
-  if (h_refuse_terra_mutation (game_db_get_handle (), ctx, root, planet_id))
-    return 0;
-  if (!json_get_int_flexible (data, "target_id", &target_id)
-      || target_id <= 0)
-    {
-      send_response_error (ctx,
-			   root,
-			   ERR_INVALID_ARG,
-			   "Missing or invalid 'target_id'.");
-      return 0;
-    }
-  const char *target_type = json_string_value (json_object_get (data,
-								"target_type"));
-
-
-  if (!target_type)
-    {
-      send_response_error (ctx,
-			   root,
-			   ERR_INVALID_ARG,
-			   "Missing or invalid 'target_type'.");
-      return 0;
-    }
-
-  if (strcmp (target_type, "player") != 0 && strcmp (target_type,
-						     "corp") != 0 &&
-      strcmp (target_type, "corporation") != 0)
-    {
-      send_response_error (ctx,
-			   root,
-			   ERR_INVALID_ARG,
-			   "target_type must be 'player' or 'corp'.");
-      return 0;
-    }
-
+  if (!ctx || ctx->player_id <= 0 || planet_id <= 0
+      || !requested_owner_type)
+    return -1;
   db_t *db = game_db_get_handle ();
-  planet_t p = { 0 };
-
-
-  if (h_get_planet_owner_info (db, planet_id, &p) != 0)
+  if (!db)
     {
-      send_response_error (ctx, root, ERR_NOT_FOUND, "Planet not found.");
+      send_response_error (ctx, root, ERR_SERVICE_UNAVAILABLE,
+                           "Database unavailable");
+      return 0;
+    }
+  if (planet_id == 1)
+    {
+      send_response_refused_steal (ctx, root, ERR_PERMISSION_DENIED,
+                                   "Earth is protected and cannot be claimed.",
+                                   NULL);
       return 0;
     }
 
-  bool allowed = false;
-
-
-  if (p.owner_type && strcmp (p.owner_type,
-			      "player") == 0 && p.owner_id == ctx->player_id)
+  const bool claim_for_corporation =
+    strcmp (requested_owner_type, "corporation") == 0
+    || strcmp (requested_owner_type, "corp") == 0;
+  if (!claim_for_corporation && strcmp (requested_owner_type, "player") != 0)
     {
-      allowed = true;
-    }
-  else if (p.owner_type && (strcmp (p.owner_type,
-				    "corp") == 0 || strcmp (p.owner_type,
-							    "corporation") ==
-			    0))
-    {
-      if (ctx->corp_id > 0 && ctx->corp_id == p.owner_id)
-	{
-	  allowed = true;
-	}
-    }
-  h_free_planet_t (&p);
-
-  if (!allowed)
-    {
-      send_response_refused_steal (ctx,
-				   root,
-				   REF_NOT_PLANET_OWNER,
-				   "You do not own this planet.", NULL);
+      send_response_error (ctx, root, ERR_INVALID_ARG,
+                           "owner_type must be 'player' or 'corporation'.");
       return 0;
     }
 
-  bool exists = false;
-  if (strcmp (target_type, "player") == 0)
+  db_error_t err = {0};
+  if (!db_tx_begin (db, DB_TX_IMMEDIATE, &err))
     {
-      db_planets_check_player_exists (db, target_id, &exists);
-    }
-  else
-    {
-      db_planets_check_corp_exists (db, target_id, &exists);
+      send_response_error (ctx, root, ERR_DB,
+                           "Could not begin planet claim transaction.");
+      return 0;
     }
 
-
-  if (!exists)
+  /* Lock the existing planet and the claimant's persisted active ship/player
+   * row.  This verifies the exact landing in the same transaction as owner
+   * replacement and the journal event. */
+  const char *lock_query =
+    "SELECT p.sector_id, COALESCE(p.owner_id,0), COALESCE(p.owner_type,''), "
+    "pl.ship_id, COALESCE(pl.lastplanet,0), s.sector_id, "
+    "COALESCE(s.onplanet,FALSE) "
+    "FROM planets p JOIN players pl ON pl.player_id={2} "
+    "JOIN ships s ON s.ship_id=pl.ship_id "
+    "WHERE p.planet_id={1} FOR UPDATE OF p,pl,s;";
+  db_res_t *res = NULL;
+  if (!db_query (db, lock_query,
+                 (db_bind_t[]){db_bind_i32 (planet_id),
+                               db_bind_i32 (ctx->player_id)},
+                 2, &res, &err))
     {
+      db_tx_rollback (db, NULL);
+      send_response_error (ctx, root, ERR_DB_QUERY_FAILED,
+                           "Could not verify landed planet state.");
+      return 0;
+    }
+  if (!db_res_step (res, &err))
+    {
+      db_res_finalize (res);
+      db_tx_rollback (db, NULL);
       send_response_error (ctx, root, ERR_NOT_FOUND,
-			   "Target entity not found.");
+                           "Planet or active ship was not found.");
       return 0;
     }
-
-  if (db_planets_transfer_ownership (db, planet_id, target_id, target_type) !=
-      0)
+  int sector_id = db_res_col_i32 (res, 0, &err);
+  int previous_owner_id = db_res_col_i32 (res, 1, &err);
+  const char *old_owner_text = db_res_col_text (res, 2, &err);
+  char previous_owner_type[32] = {0};
+  if (old_owner_text)
+    snprintf (previous_owner_type, sizeof previous_owner_type, "%s",
+              old_owner_text);
+  int active_ship_id = db_res_col_i32 (res, 3, &err);
+  int landed_planet_id = db_res_col_i32 (res, 4, &err);
+  int ship_sector = db_res_col_i32 (res, 5, &err);
+  bool onplanet = db_res_col_bool (res, 6, &err);
+  db_res_finalize (res);
+  if (err.code)
     {
-      send_response_error (ctx, root, ERR_SERVER_ERROR, "Update failed.");
+      db_tx_rollback (db, NULL);
+      send_response_error (ctx, root, ERR_DB_QUERY_FAILED,
+                           "Could not read landed planet state.");
+      return 0;
+    }
+  if (landed_planet_id != planet_id || !onplanet
+      || ship_sector != sector_id || active_ship_id <= 0)
+    {
+      db_tx_rollback (db, NULL);
+      send_response_refused_steal (ctx, root, ERR_PERMISSION_DENIED,
+                                   "You must be landed on this planet before claiming it.",
+                                   NULL);
       return 0;
     }
 
-  send_response_ok_take (ctx, root, "planet.transfer_ownership.success",
-			 NULL);
+  int new_owner_id = ctx->player_id;
+  const char *new_owner_type = "player";
+  if (claim_for_corporation)
+    {
+      int corp_id = repo_corp_get_player_corp_id (db, ctx->player_id);
+      char role[64] = {0};
+      if (corp_id <= 0
+          || repo_corp_lock_member_role (db, corp_id, ctx->player_id,
+                                         role, sizeof role) != 0)
+        {
+          db_tx_rollback (db, NULL);
+          send_response_refused_steal (ctx, root, ERR_PERMISSION_DENIED,
+                                       "You are not an eligible member of a corporation.",
+                                       NULL);
+          return 0;
+        }
+      new_owner_id = corp_id;
+      /* `corp` is the established persisted owner_type used by citadel and
+       * several legacy ownership readers. */
+      new_owner_type = "corp";
+    }
+
+  bool already_owner = previous_owner_id == new_owner_id
+    && ((claim_for_corporation
+         && (strcmp (previous_owner_type, "corp") == 0
+             || strcmp (previous_owner_type, "corporation") == 0))
+        || (!claim_for_corporation
+            && strcmp (previous_owner_type, "player") == 0));
+  if (!already_owner)
+    {
+      /* Deliberately update only the ownership columns. Planet treasury,
+       * stock, population/allocation, facilities, citadel, defenses, and
+       * production state remain on this same planet row and related records. */
+      int64_t rows = 0;
+      const char *update =
+        "UPDATE planets SET owner_id={1},owner_type={2} WHERE planet_id={3};";
+      if (!db_exec_rows_affected (db, update,
+            (db_bind_t[]){db_bind_i32 (new_owner_id),
+                          db_bind_text ((char *)new_owner_type),
+                          db_bind_i32 (planet_id)}, 3, &rows, &err)
+          || rows != 1)
+        {
+          db_tx_rollback (db, NULL);
+          send_response_error (ctx, root, ERR_DB_BUSY,
+                               "Planet ownership changed; the claim was not committed.");
+          return 0;
+        }
+      json_t *event = json_pack (
+        "{s:i,s:i,s:s,s:i,s:s,s:b}", "planet_id", planet_id,
+        "previous_owner_id", previous_owner_id,
+        "previous_owner_type", previous_owner_type,
+        "new_owner_id", new_owner_id, "new_owner_type", new_owner_type,
+        "assets_preserved", 1);
+      if (!event || db_log_engine_event ((long long) time (NULL),
+              "planet.claimed.v1", "player", ctx->player_id, sector_id,
+              event, db) != 0)
+        {
+          json_decref (event);
+          db_tx_rollback (db, NULL);
+          send_response_error (ctx, root, ERR_DB,
+                               "Could not persist planet claim; no ownership changed.");
+          return 0;
+        }
+      json_decref (event);
+    }
+  /* citadels.owner_id is legacy personal-owner display metadata (it has a
+   * players FK and cannot represent a corporation). Keep it aligned even for
+   * an idempotent retry: record personal ownership, or clear it for a
+   * corporation so the former personal owner's name/authority is not left on
+   * the citadel. Level, treasury, defenses and construction state are
+   * untouched. */
+  const char *citadel_owner_update =
+    "UPDATE citadels SET owner_id={1} WHERE planet_id={2};";
+  db_bind_t citadel_owner_binds[] = {
+    claim_for_corporation ? db_bind_null () : db_bind_i32 (new_owner_id),
+    db_bind_i32 (planet_id)
+  };
+  if (!db_exec (db, citadel_owner_update, citadel_owner_binds, 2, &err))
+    {
+      db_tx_rollback (db, NULL);
+      send_response_error (ctx, root, ERR_DB,
+                           "Could not transfer citadel owner metadata; no claim was committed.");
+      return 0;
+    }
+  if (!db_tx_commit (db, &err))
+    {
+      db_tx_rollback (db, NULL);
+      send_response_error (ctx, root, ERR_DB,
+                           "Planet claim failed; no ownership was committed.");
+      return 0;
+    }
+
+  json_t *response = json_pack (
+    "{s:i,s:i,s:s,s:i,s:s,s:b,s:b}", "planet_id", planet_id,
+    "owner_id", new_owner_id, "owner_type", new_owner_type,
+    "previous_owner_id", previous_owner_id,
+    "previous_owner_type", previous_owner_type,
+    "assets_preserved", 1, "already_owner", already_owner);
+  send_response_ok_take (ctx, root,
+      legacy_response ? "planet.transfer_ownership.success"
+                      : "planet.claimed_v1", &response);
   return 0;
 }
 
+int
+cmd_planet_claim (client_ctx_t *ctx, json_t *root)
+{
+  if (!require_auth (ctx, root))
+    return 0;
+  json_t *data = json_object_get (root, "data");
+  int planet_id = 0;
+  const char *owner_type = data
+    ? json_string_value (json_object_get (data, "owner_type")) : NULL;
+  if (!data || !json_get_int_flexible (data, "planet_id", &planet_id)
+      || planet_id <= 0 || !owner_type)
+    {
+      send_response_error (ctx, root, ERR_INVALID_ARG,
+                           "planet_id and owner_type are required.");
+      return 0;
+    }
+  return h_planet_claim (ctx, root, planet_id, owner_type, false);
+}
+
+int
+cmd_planet_transfer_ownership (client_ctx_t *ctx, json_t *root)
+{
+  if (!require_auth (ctx, root))
+    return 0;
+  json_t *data = json_object_get (root, "data");
+  int planet_id = 0, target_id = 0;
+  const char *target_type = data
+    ? json_string_value (json_object_get (data, "target_type")) : NULL;
+  if (!data || !json_get_int_flexible (data, "planet_id", &planet_id)
+      || planet_id <= 0 || !json_get_int_flexible (data, "target_id", &target_id)
+      || target_id <= 0 || !target_type)
+    {
+      send_response_error (ctx, root, ERR_INVALID_ARG,
+                           "planet_id, target_id and target_type are required.");
+      return 0;
+    }
+  if (strcmp (target_type, "player") == 0 && target_id == ctx->player_id)
+    return h_planet_claim (ctx, root, planet_id, "player", true);
+  if ((strcmp (target_type, "corp") == 0
+       || strcmp (target_type, "corporation") == 0)
+      && target_id == repo_corp_get_player_corp_id (game_db_get_handle (),
+                                                    ctx->player_id))
+    return h_planet_claim (ctx, root, planet_id, "corporation", true);
+  send_response_refused_steal (ctx, root, ERR_PERMISSION_DENIED,
+      "Ownership can only be claimed for yourself or your own corporation while landed.",
+      NULL);
+  return 0;
+}
 
 int
 cmd_planet_harvest (client_ctx_t *ctx, json_t *root)

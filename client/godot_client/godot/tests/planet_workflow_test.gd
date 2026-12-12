@@ -63,14 +63,37 @@ func _run() -> void:
 	nullable_planet_fields["goods"] = [{"commodity": "ORE", "quantity": null, "max_capacity": null}]
 	workflow.set_planet_info(nullable_planet_fields)
 	_check(workflow._labor_max["ore"] == 0 and workflow._labor_ore.value == 0, "nullable server production fields were not handled safely")
+	var empty_unowned_world := confirmed_planet_info.duplicate(true)
+	empty_unowned_world["owner_id"] = 0
+	empty_unowned_world["owner_type"] = "none"
+	empty_unowned_world["population"] = 0
+	empty_unowned_world["population_type"] = "UNPOPULATED"
+	workflow.set_planet_info(empty_unowned_world)
+	_check(workflow._planet_unowned and workflow._citadel_button.disabled and workflow._rename_button.disabled,
+		"unowned planet exposed owner-only development actions")
+	_check(not workflow._claim_button.disabled and workflow._claim_button.text == "CLAIM THIS PLANET",
+		"landed unowned planet did not expose the explicit claim action")
+	_check(workflow._development_status.text.contains("Claim it explicitly"),
+		"unowned planet screen did not explain explicit claiming")
+	workflow._claim_selected_owner()
+	_check(captured.size() == 4 and captured[3]["command"] == "planet.claim"
+		and captured[3]["data"] == {"planet_id": 77, "owner_type": "player"},
+		"personal planet claim did not send the explicit landed claim request")
+	workflow.set_claim_context(42)
+	_check(workflow._claim_owner_choice.item_count == 2,
+		"eligible corporation claimant did not receive both claim choices")
+	workflow._claim_owner_choice.select(1)
+	workflow._claim_selected_owner()
+	_check(captured.size() == 5 and captured[4]["data"] == {"planet_id": 77, "owner_type": "corporation"},
+		"corporation claim did not send the explicit corporation owner choice")
 	workflow._fighter_quantity.value = 3
 	workflow._confirm_fighter_transfer("ship_to_planet")
 	var fighter_dialog: ConfirmationDialog = workflow.get_child(workflow.get_child_count() - 1)
 	fighter_dialog.confirmed.emit()
 	await process_frame
-	_check(captured.size() == 4 and captured[3]["command"] == "planet.fighters.transfer", "fighter transfer did not use the documented server command")
-	if captured.size() > 3:
-		_check(captured[3]["data"] == {"planet_id": 77, "direction": "ship_to_planet", "quantity": 3} and captured[3]["mutating"], "fighter transfer payload did not match the public V3 contract")
+	_check(captured.size() == 6 and captured[5]["command"] == "planet.fighters.transfer", "fighter transfer did not use the documented server command")
+	if captured.size() > 5:
+		_check(captured[5]["data"] == {"planet_id": 77, "direction": "ship_to_planet", "quantity": 3} and captured[5]["mutating"], "fighter transfer payload did not match the public V3 contract")
 	workflow._quantity.value = 4
 	workflow._confirm_transfer("pickup")
 	var transfer_dialogs := workflow.find_children("*", "ConfirmationDialog", true, false)
@@ -78,11 +101,14 @@ func _run() -> void:
 	if transfer_dialogs.size() == 1:
 		var transfer_dialog := transfer_dialogs[0] as ConfirmationDialog
 		transfer_dialog.confirmed.emit()
-	_check(captured.size() == 5 and captured[4]["command"] == "planet.colonists.set", "colonist transfer did not submit after confirmation")
-	if captured.size() > 4:
-		_check(captured[4]["data"] == {"planet_id": 77, "action": "pickup", "quantity": 4} and captured[4]["mutating"], "colonist transfer payload did not match the implemented handler")
+	_check(captured.size() == 7 and captured[6]["command"] == "planet.colonists.set", "colonist transfer did not submit after confirmation")
+	if captured.size() > 6:
+		_check(captured[6]["data"] == {"planet_id": 77, "action": "pickup", "quantity": 4} and captured[6]["mutating"], "colonist transfer payload did not match the implemented handler")
 	workflow._launch_now()
-	_check(captured.size() == 6 and captured[5]["command"] == "planet.launch" and captured[5]["mutating"], "planet launch action did not use server-confirmed command flow")
+	_check(captured.size() == 8 and captured[7]["command"] == "planet.launch" and captured[7]["mutating"], "planet launch action did not use server-confirmed command flow")
+	workflow.open_planet(1)
+	workflow.set_planet_info({"planet_id": 1, "sector_id": 1, "owner_id": 0, "owner_type": "none", "citadel_level": 0})
+	_check(not workflow._claim_button.visible or workflow._claim_button.disabled, "Earth exposed a functioning claim action")
 	var requests_before_invalid_selection := captured.size()
 	workflow.open_planet("77")
 	_check(captured.size() == requests_before_invalid_selection, "malformed replacement selection sent a surface request")

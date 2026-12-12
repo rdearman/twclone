@@ -3776,10 +3776,16 @@ cmd_trade_sell (client_ctx_t *ctx, json_t *root)
 				     total_item_value, "TRADE_SELL",
 				     tx_group_id, &new_port_balance);
       }
-    if (rc != 0)
-      {
-	goto fail_tx;
-      }
+      if (rc != 0)
+	{
+	  if (rc == ERR_INSUFFICIENT_FUNDS)
+	    {
+	      send_response_refused_steal (ctx, root, ERR_INSUFFICIENT_FUNDS,
+	                                   "This port cannot afford that purchase right now. Reduce the quantity or try another port; no trade was made.",
+	                                   NULL);
+	    }
+	  goto fail_tx;
+	}
   }
   // Add fees to system bank account
   if (charges.fee_to_bank > 0)

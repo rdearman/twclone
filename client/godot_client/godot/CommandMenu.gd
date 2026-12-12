@@ -1206,6 +1206,15 @@ func _append_result(value: Variant, key: String, depth: int, lines: Array[String
 		lines.append("%s%s · %d entries" % [prefix, key.replace("_", " ").capitalize(), value.size()])
 		for index in mini(value.size(), 8):
 			_append_result(value[index], "Entry %d" % (index + 1), depth + 1, lines)
+	elif key.to_lower() == "is_derelict":
+		var state := "Unknown"
+		if typeof(value) == TYPE_BOOL:
+			state = "Yes" if value else "No"
+		elif typeof(value) == TYPE_INT and int(value) in [0, 1]:
+			state = "Yes" if int(value) == 1 else "No"
+		elif typeof(value) == TYPE_STRING and str(value).to_lower() in ["true", "false", "1", "0"]:
+			state = "Yes" if str(value).to_lower() in ["true", "1"] else "No"
+		lines.append("%sDerelict ship: %s" % [prefix, state])
 	else:
 		lines.append("%s%s: %s" % [prefix, key.replace("_", " ").capitalize(), str(value)])
 
@@ -1329,8 +1338,6 @@ func _render_actions() -> void:
 		var attack_action := {
 			"label": "Attack this planet", "command": "combat.attack_planet",
 			"context_id": "planet_id", "mutating": true,
-			"form_notice": "Choose whether to enslave colonists on successful capture. The server enforces alignment and population rules.",
-			"fields": [["enslave_colonists", "boolean", "Enslave colonists on successful capture", "false"]],
 		}
 		actions.append(attack_action)
 		var selected_metadata: Dictionary = _selection.get("data", {})

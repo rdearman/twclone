@@ -171,11 +171,19 @@
       "expect": { "status": "error", "error_code": 401 }
     },
     {
-      "name": "planet.transfer_ownership - Positive",
+      "name": "planet.transfer_ownership rejects arbitrary gifting",
       "command": "planet.transfer_ownership",
       "data": { "planet_id": "@{test_planet_id}", "target_id": "@{admin_player_id}", "target_type": "player" },
       "user": "trader_player_1",
-      "expect": { "status": "ok" }
+      "expect": { "status": "error", "error_code": 402 }
+    },
+    {
+      "name": "Rejected ownership gift leaves the created planet unchanged",
+      "command": "sys.raw_sql_exec",
+      "data": { "sql": "SELECT (owner_id=@{trader_player_1_player_id} AND owner_type='player')::int FROM planets WHERE planet_id=@{test_planet_id};" },
+      "user": "admin",
+      "expect": { "status": "ok" },
+      "asserts": [{ "path": "data.rows.0.0", "op": "==", "value": 1 }]
     },
     {
       "name": "planet.transfer_ownership - Negative (No Auth)",

@@ -9,6 +9,7 @@ const EventPresenter = preload("res://EventPresenter.gd")
 const PlanetCombatPresenter = preload("res://PlanetCombatPresenter.gd")
 const FerengiPresenter = preload("res://FerengiPresenter.gd")
 const CONFIG_PATH := "user://client_config.cfg"
+const KEEPALIVE_INTERVAL_SECONDS := 4.0
 
 @onready var gameplay_view = $GameplayView
 @onready var login_view = $LoginView
@@ -69,6 +70,8 @@ var _feedback_fields: Dictionary = {}
 var _feedback_payload: Dictionary = {}
 var _feedback_requests: Dictionary = {}
 var _last_failed_command: Dictionary = {}
+var _keepalive_elapsed := 0.0
+var _pending_keepalive_request_id := ""
 
 func _ready() -> void:
 	transport = ProtocolTransport.new(15.0, 200)
@@ -120,6 +123,10 @@ func _process(delta: float) -> void:
 	transport.poll(delta)
 	for event in transport.drain_events():
 		_present_server_event(event)
+	if auth_session.is_authenticated() and transport.is_transport_connected():
+		_keepalive_elapsed += delta
+		if _keepalive_elapsed >= KEEPALIVE_INTERVAL_SECONDS and _pending_keepalive_request_id.is_empty():
+			_send_session_keepalive()
 
 func _exit_tree() -> void:
 	if transport:
@@ -220,6 +227,8 @@ func _submit_registration() -> void:
 
 func _on_transport_disconnected(reason: String) -> void:
 	_connection_started = false
+	_pending_keepalive_request_id = ""
+	_keepalive_elapsed = 0.0
 	_registration_payload.clear()
 	_pending_registration_request_id = ""
 	_pending_game_commands.clear()
@@ -256,7 +265,7 @@ func _on_transport_disconnected(reason: String) -> void:
 		login_view.set_overlay_mode(true)
 		login_view.visible = true
 		login_view.set_connection_values(server_ip, server_port, auth_username, server_tls, server_tls_ca)
-		login_view.set_status("Reconnect to refresh the displayed state.")
+		login_view.set_status("Connection lost. Select CONNECT to sign in again and refresh the game state.")
 	else:
 		login_view.set_overlay_mode(false)
 		login_view.visible = true
@@ -265,6 +274,13 @@ func _on_transport_disconnected(reason: String) -> void:
 		log_network("DISCONNECTED", reason)
 
 func _on_transport_reply(request_id: String, response: Dictionary, command: String) -> void:
+	if not _pending_keepalive_request_id.is_empty() and request_id == _pending_keepalive_request_id:
+		_pending_keepalive_request_id = ""
+		_keepalive_elapsed = 0.0
+		var keepalive_result: Dictionary = Protocol.result_from_response(response)
+		if keepalive_result.get("kind") != "ok":
+			gameplay_view.show_notification("The server did not confirm the session keepalive. Reconnect if the connection closes.")
+		return
 	if not command.begins_with("feedback.") and str(response.get("status", "")) in ["error", "refused"]:
 		var error_value = response.get("error", {})
 		_last_failed_command = {"command": command, "status": str(response.get("status", "error")), "error_code": error_value.get("code", null) if error_value is Dictionary else null}
@@ -436,6 +452,8 @@ func _on_transport_reply(request_id: String, response: Dictionary, command: Stri
 
 func _on_authenticated() -> void:
 	_authenticated_once = true
+	_keepalive_elapsed = 0.0
+	_pending_keepalive_request_id = ""
 	login_view.visible = false
 	gameplay_view.visible = true
 	gameplay_view.set_connection_notice(false)
@@ -452,6 +470,12 @@ func _on_authenticated() -> void:
 		if not refresh_coordinator.refresh():
 			_pending_initial_landed_restore = false
 			gameplay_view.show_notification("Unable to refresh the current state.")
+
+func _send_session_keepalive() -> void:
+	if not auth_session.is_authenticated() or not transport.is_transport_connected():
+		return
+	_keepalive_elapsed = 0.0
+	_pending_keepalive_request_id = transport.request("session.ping", {"client": "godot"}, auth_session.session_token)
 
 func _on_authentication_failed(message: String) -> void:
 	login_view.set_overlay_mode(_authenticated_once)
@@ -1608,26 +1632,53 @@ func _finish_command_reply(response: Dictionary, operation: Dictionary) -> void:
 		if command_name == "combat.attack_planet":
 			var requested_planet_id := _authoritative_positive_id(operation.get("data", {}).get("planet_id", 0))
 			var attack_response_type: Variant = response.get("type", null)
-			# A capture/loss result is displayable only from the canonical success
-			# envelope; an omitted or alternate type is not a response variant.
+			# A combat result is displayable only from the canonical success envelope.
+			# Ownership must remain unchanged; claiming is a separate landed action.
 			var attack_response_type_valid := typeof(attack_response_type) == TYPE_STRING \
 				and str(attack_response_type) == "combat.attack_planet"
 			var reported_planet_id := _authoritative_positive_id(data.get("planet_id", 0))
-			var attack_result_valid := data.get("captured", null) is bool \
-				and data.get("enslaved_colonists", null) is bool \
+			var attack_result_valid: bool = data.get("captured", null) is bool \
+				and data.get("captured", true) == false \
+				and data.get("ownership_changed", null) is bool \
+				and data.get("ownership_changed", true) == false \
+				and data.get("defenses_defeated", null) is bool \
 				and data.get("attacker_remaining_fighters", null) is int \
 				and int(data.get("attacker_remaining_fighters", -1)) >= 0 \
 				and data.get("defender_remaining_fighters", null) is int \
 				and int(data.get("defender_remaining_fighters", -1)) >= 0
 			if not attack_response_type_valid or requested_planet_id <= 0 or reported_planet_id != requested_planet_id or not attack_result_valid:
 				gameplay_view.set_command_busy(false)
-				var attack_reason := "an unexpected response type" if not attack_response_type_valid else ("no authoritative loss/capture result" if not attack_result_valid else "no matching planet ID")
+				var attack_reason := "an unexpected response type" if not attack_response_type_valid else ("no authoritative defense result" if not attack_result_valid else "no matching planet ID")
 				gameplay_view.show_notification("Planet attack result was not displayed because the server returned %s; refreshing confirmed state." % attack_reason)
 				_refresh_after_command(["player", "ship", "sector"])
 				return
 			gameplay_view.show_notification(PlanetCombatPresenter.attack_result(data))
 			gameplay_view.show_command_result("Planet attack", data)
 			_refresh_after_command(["player", "ship", "sector"])
+			return
+		if command_name == "planet.claim":
+			var claim_planet_id := _authoritative_positive_id(operation.get("data", {}).get("planet_id", 0))
+			var claim_owner_type := str(operation.get("data", {}).get("owner_type", ""))
+			var expected_claim_owner_type := "corp" if claim_owner_type == "corporation" else claim_owner_type
+			var snapshot: Dictionary = client_state.snapshot()
+			var player_state: Variant = snapshot.get("player", {})
+			var expected_claim_owner_id := _authoritative_positive_id(player_state.get("corp_id", 0)) if claim_owner_type == "corporation" and player_state is Dictionary else _authoritative_positive_id(auth_session.player_id)
+			var claim_valid := response.get("type", null) is String \
+				and str(response.get("type")) == "planet.claimed_v1" \
+				and claim_planet_id > 0 \
+				and _authoritative_positive_id(data.get("planet_id", 0)) == claim_planet_id \
+				and str(data.get("owner_type", "")) == expected_claim_owner_type \
+				and expected_claim_owner_id > 0 \
+				and _authoritative_positive_id(data.get("owner_id", 0)) == expected_claim_owner_id \
+				and data.get("assets_preserved", null) is bool \
+				and bool(data.get("assets_preserved", false))
+			if not claim_valid:
+				gameplay_view.set_command_busy(false)
+				gameplay_view.show_notification("Planet claim was not accepted because the server response did not confirm the requested ownership and asset preservation; refreshing authoritative state.")
+				_reconcile_planet_surface_mutation()
+				return
+			gameplay_view.show_notification("Planet claimed · surviving treasury, population, stock, infrastructure and defences remain with the planet. Refreshing ownership.")
+			_reconcile_planet_surface_mutation()
 			return
 		if command_name == "ferengi.traders":
 			var ferengi_offers: Variant = data.get("offers", [])
@@ -2087,7 +2138,7 @@ func _is_planet_surface_mutation(command: String) -> bool:
 	return command in [
 		"planet.deposit", "planet.withdraw", "planet.harvest", "planet.fighters.transfer",
 		"planet.colonists.allocate", "planet.colonists.set", "planet.market.sell", "planet.port.construct",
-		"citadel.build", "citadel.upgrade", "planet.rename"
+		"citadel.build", "citadel.upgrade", "planet.rename", "planet.claim"
 	]
 
 func _reconcile_planet_surface_mutation() -> void:

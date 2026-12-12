@@ -1,32 +1,130 @@
 {
-  "test_suite_name": "V3 Unpopulated Planet Acquisition Restart Verification",
-  "description": "Reauthenticate after the serving game process restarts and compare planet info with persisted PostgreSQL ownership and assets.",
+  "test_suite_name": "V3 Planet Claim Asset Transfer Restart Verification",
+  "description": "Reconnect after a serving game-server restart and verify an explicit claim preserved the existing planet and its complete seeded asset state.",
   "tests": [
-    { "name": "Reconnect acquiring player after server restart", "setup": "macro_auth_user", "username": "v3_unpop_acquirer", "password": "qa-password" },
-    { "name": "Reconnect former owner after server restart", "setup": "macro_auth_user", "username": "v3_unpop_former_owner", "password": "qa-password" },
-    { "name": "Authenticated player context survives restart", "command": "player.my_info", "user": "v3_unpop_acquirer", "expect": { "status": "ok" }, "asserts": [{ "path": "data.player.id", "op": "==", "value": "@{v3_unpop_acquirer_player_id}" }] },
     {
-      "name": "Reconnected owner's planet response matches persisted ownership and empty population",
-      "command": "planet.info", "user": "v3_unpop_acquirer",
-      "data": { "planet_id": 977740 },
-      "expect": { "status": "ok", "type": "planet.info" },
+      "name": "Reauthenticate final corporation owner after server restart",
+      "command": "auth.login",
+      "data": {
+        "username": "v3_outsider",
+        "passwd": "qa-password"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Reauthenticate former corporation owner after server restart",
+      "command": "auth.login",
+      "data": {
+        "username": "v3_former_owner",
+        "passwd": "qa-password"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Final corporation owner identity survives restart",
+      "command": "player.my_info",
+      "user": "v3_outsider",
+      "data": {},
+      "expect": {
+        "status": "ok"
+      },
       "asserts": [
-        { "path": "data.planet_id", "op": "==", "value": 977740 },
-        { "path": "data.owner_id", "op": "==", "value": "@{v3_unpop_acquirer_player_id}" },
-        { "path": "data.owner_type", "op": "==", "value": "player" },
-        { "path": "data.population", "op": "==", "value": 0 },
-        { "path": "data.population_type", "op": "==", "value": "UNPOPULATED" },
-        { "path": "data.fighters", "op": "==", "value": 0 }
+        {
+          "path": "data.player.username",
+          "op": "==",
+          "value": "v3_outsider"
+        }
       ]
     },
-    { "name": "Former owner cannot read the newly owned unlanded planet", "command": "planet.info", "user": "v3_unpop_former_owner", "data": { "planet_id": 977740 }, "expect": { "status": "error" } },
     {
-      "name": "Restart preserved population, assignments, stock, treasury, and exactly one capture event",
-      "command": "sys.raw_sql_exec", "user": "admin",
-      "data": { "sql": "SELECT CASE WHEN p.owner_id=@{v3_unpop_acquirer_player_id} AND p.owner_type='player' AND p.population=0 AND p.population_type='UNPOPULATED' AND p.colonists_unassigned+p.colonists_ore+p.colonists_org+p.colonists_eq+p.colonists_weapons=0 AND p.fighters=0 AND p.ore_on_hand=123 AND p.organics_on_hand=234 AND p.equipment_on_hand=345 AND c.treasury=456 AND (SELECT COUNT(*) FROM engine_events WHERE type='player.capture_planet.v1' AND payload LIKE '%977740%')=1 THEN 1 ELSE 0 END FROM planets p JOIN citadels c USING(planet_id) WHERE p.planet_id=977740;" },
-      "expect": { "status": "ok" },
-      "asserts": [{ "path": "data.rows.0.0", "op": "==", "value": 1 }]
+      "name": "New corporate owner can read planet after restart and sees ownership",
+      "command": "planet.info",
+      "user": "v3_outsider",
+      "data": {
+        "planet_id": 977740
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.info"
+      },
+      "asserts": [
+        {
+          "path": "data.planet_id",
+          "op": "==",
+          "value": 977740
+        },
+        {
+          "path": "data.owner_type",
+          "op": "==",
+          "value": "corp"
+        }
+      ]
     },
-    { "name": "Logout after restart verification", "command": "auth.logout", "user": "v3_unpop_acquirer", "expect": { "status": "ok" } }
+    {
+      "name": "Former corporation member cannot access planet after restart",
+      "command": "planet.info",
+      "user": "v3_former_owner",
+      "data": {
+        "planet_id": 977740
+      },
+      "expect": {
+        "status": "error"
+      },
+      "asserts": [
+        {
+          "path": "error.code",
+          "op": "==",
+          "value": 1703
+        }
+      ]
+    },
+    {
+      "name": "Restart preserved same planet row, complete assets, and new corporation ownership",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT CASE WHEN p.planet_id=977740 AND p.owner_id=(SELECT corporation_id FROM corporations WHERE name='V3 Planet Claim QA New Corporation') AND p.owner_type='corp' AND p.population=1200 AND p.population_type='COLONIST' AND p.colonists_unassigned=600 AND p.colonists_ore=100 AND p.colonists_org=100 AND p.colonists_eq=100 AND p.colonists_weapons=300 AND p.ore_on_hand=123 AND p.organics_on_hand=234 AND p.equipment_on_hand=345 AND p.ore_production_remainder=7 AND p.organics_production_remainder=8 AND p.equipment_production_remainder=9 AND p.fighter_production_remainder=10 AND c.level=4 AND c.treasury=987 AND c.planetaryshields=75 AND c.owner_id IS NULL AND c.fighters=37 AND c.shields=31 AND c.torps=8 AND c.qtorps=5 AND c.qcannon=7 AND c.military=3 AND c.militaryreactionlevel=1 AND c.qcannonatmosphere=0 AND c.qcannonsector=30 AND c.construction_status='upgrading' AND c.target_level=5 AND c.construction_end_time>c.construction_start_time AND c.construction_end_time>EXTRACT(EPOCH FROM NOW())::integer AND (SELECT SUM(quantity) FROM entity_stock WHERE entity_type='planet' AND entity_id=977740)=702 AND (SELECT COUNT(*) FROM entity_stock WHERE entity_type='planet' AND entity_id=977740)=3 AND (SELECT COUNT(*) FROM planets WHERE planet_id=977740)=1 THEN 1 ELSE 0 END FROM planets p JOIN citadels c USING(planet_id) WHERE p.planet_id=977740;"
+      },
+      "expect": {
+        "status": "ok"
+      },
+      "asserts": [
+        {
+          "path": "data.rows.0.0",
+          "op": "==",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "name": "Restart retains explicit claim event and no combat capture event",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT CASE WHEN COUNT(*) >= 1 AND NOT EXISTS(SELECT 1 FROM engine_events WHERE type='player.capture_planet.v1' AND payload LIKE '%977740%') THEN 1 ELSE 0 END FROM engine_events WHERE type='planet.claimed.v1' AND payload LIKE '%977740%';"
+      },
+      "expect": {
+        "status": "ok"
+      },
+      "asserts": [
+        {
+          "path": "data.rows.0.0",
+          "op": "==",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "name": "Logout final corporate owner after restart verification",
+      "command": "auth.logout",
+      "user": "v3_outsider",
+      "expect": {
+        "status": "ok"
+      }
+    }
   ]
 }

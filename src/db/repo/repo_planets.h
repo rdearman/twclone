@@ -36,15 +36,6 @@ int db_planets_consume_citadel_shields(db_t *db, int planet_id,
 /* Q11: Update Ship Fighters */
 int db_planets_update_ship_fighters(db_t *db, int ship_id, int loss);
 
-/* Q12: Capture Planet */
-int db_planets_capture(db_t *db, int planet_id, int new_owner,
-                       const char *new_type, bool enslave_colonists,
-                       bool liberate_slaves,
-                       const char *expected_population_type,
-                       int expected_owner_id,
-                       const char *expected_owner_type,
-                       int expected_fighters);
-
 /* Q13: Defend Planet (Lose Fighters) */
 int db_planets_lose_fighters(db_t *db, int planet_id, int loss);
 

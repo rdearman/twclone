@@ -7,6 +7,7 @@ var server := TCPServer.new()
 var server_peer: StreamPeerTCP
 var received := ""
 var replied := false
+var ping_count := 0
 var handled_commands: Dictionary = {}
 var main_instance
 
@@ -65,6 +66,33 @@ func _run() -> void:
 	_check(main_instance.gameplay_view.sector_title.text.begins_with("SECTOR 1"), "main HUD did not display the confirmed sector")
 	_check(main_instance.gameplay_view.credits_label.text.replace(",", "").contains("5000") and main_instance.gameplay_view.turns_label.text.replace(",", "").contains("999999"), "main HUD did not display confirmed credits and turns")
 	_check(main_instance.gameplay_view.cargo_label.text.contains("10") and main_instance.gameplay_view.shields_label.text.contains("1") and main_instance.gameplay_view.hull_label.text.contains("100") and main_instance.gameplay_view.fighters_label.text.contains("1"), "main HUD did not display confirmed ship state")
+	# Advance the authenticated client's timer and verify the documented public
+	# protocol keepalive reaches the server with the current session token.
+	for ping_round in range(3):
+		main_instance._process(main_instance.KEEPALIVE_INTERVAL_SECONDS)
+		for _i in range(20):
+			await process_frame
+			if server_peer:
+				server_peer.poll()
+				if server_peer.get_available_bytes() > 0:
+					received += server_peer.get_utf8_string(server_peer.get_available_bytes())
+					while "\n" in received:
+						var line := received.split("\n", false)[0]
+						received = received.substr(line.length() + 1)
+						var frame: Dictionary = JSON.parse_string(line)
+						var command := str(frame.get("command", ""))
+						if handled_commands.has(str(frame.get("id", ""))):
+							continue
+						handled_commands[str(frame.get("id", ""))] = true
+						if command == "session.ping":
+							_check(frame.get("auth", {}).get("session", "") == "test-token", "Godot keepalive omitted the authenticated session token")
+							ping_count += 1
+						server_peer.put_data((JSON.stringify(_response_for(command, frame)) + "\n").to_utf8_buffer())
+			main_instance._process(0.016)
+			if ping_count > ping_round and main_instance._pending_keepalive_request_id.is_empty():
+				break
+	_check(ping_count == 3, "authenticated Godot client did not send three periodic session.ping keepalives")
+	_check(main_instance._pending_keepalive_request_id.is_empty(), "Godot client did not clear its pending keepalive after session.pong")
 	_finish()
 
 func _response_for(command: String, frame: Dictionary) -> Dictionary:
@@ -86,6 +114,8 @@ func _response_for(command: String, frame: Dictionary) -> Dictionary:
 			base["type"] = "subscribe.ack_v1"
 		"move.autopilot.status":
 			base["type"] = "move.autopilot.status"
+		"session.ping":
+			base["type"] = "session.pong"
 		_:
 			base["type"] = command
 	return base

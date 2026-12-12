@@ -1,6 +1,6 @@
 {
   "test_suite_name": "Planet Operations",
-  "description": "Validates planet renaming and ownership transfer mechanics",
+  "description": "Validates planet renaming and rejection of arbitrary ownership gifts",
   "tests": [
     {
       "name": "Setup: Auth Lord",
@@ -36,7 +36,7 @@
       }
     },
     {
-      "name": "Planet: Transfer Ownership",
+      "name": "Planet: Reject arbitrary ownership transfer",
       "command": "planet.transfer_ownership",
       "user": "planet_lord",
       "data": {
@@ -45,8 +45,8 @@
         "target_type": "player"
       },
       "expect": {
-        "status": "ok",
-        "type": "planet.transfer_ownership.success"
+        "status": "error",
+        "error_code": 402
       }
     }
   ]

@@ -377,6 +377,7 @@ extern json_t *schema_planet_rename (void);
 extern json_t *schema_planet_land (void);
 extern json_t *schema_planet_launch (void);
 extern json_t *schema_planet_transfer_ownership (void);
+extern json_t *schema_planet_claim (void);
 extern json_t *schema_planet_harvest (void);
 extern json_t *schema_planet_trade_port (void);
 extern json_t *schema_planet_port_construct (void);
@@ -553,6 +554,7 @@ static schema_entry_t g_schema_table[] = {
   {"planet.land", NULL, schema_planet_land},
   {"planet.launch", NULL, schema_planet_launch},
   {"planet.transfer_ownership", NULL, schema_planet_transfer_ownership},
+  {"planet.claim", NULL, schema_planet_claim},
   {"planet.harvest", NULL, schema_planet_harvest},
   {"planet.trade.port", NULL, schema_planet_trade_port},
   {"planet.port.construct", NULL, schema_planet_port_construct},
@@ -3578,6 +3580,34 @@ schema_planet_transfer_ownership (void)
   json_array_append_new (required, json_string ("target_type"));
   json_object_set_new (root, "required", required);
   json_object_set_new (root, "additionalProperties", json_boolean (0));
+  return root;
+}
+
+json_t *
+schema_planet_claim (void)
+{
+  json_t *props = json_object ();
+  json_t *planet_id = json_object ();
+  json_object_set_new (planet_id, "type", json_string ("integer"));
+  json_object_set_new (planet_id, "minimum", json_integer (1));
+  json_object_set_new (props, "planet_id", planet_id);
+  json_t *owner_type = json_object ();
+  json_object_set_new (owner_type, "type", json_string ("string"));
+  json_t *owner_types = json_array ();
+  json_array_append_new (owner_types, json_string ("player"));
+  json_array_append_new (owner_types, json_string ("corporation"));
+  json_object_set_new (owner_type, "enum", owner_types);
+  json_object_set_new (props, "owner_type", owner_type);
+  json_t *required = json_array ();
+  json_array_append_new (required, json_string ("planet_id"));
+  json_array_append_new (required, json_string ("owner_type"));
+  json_t *root = json_object ();
+  json_object_set_new (root, "$id", json_string ("ge://schema/planet.claim.json"));
+  json_object_set_new (root, "$schema", json_string ("https://json-schema.org/draft/2020-12/schema"));
+  json_object_set_new (root, "type", json_string ("object"));
+  json_object_set_new (root, "properties", props);
+  json_object_set_new (root, "required", required);
+  json_object_set_new (root, "additionalProperties", json_false ());
   return root;
 }
 

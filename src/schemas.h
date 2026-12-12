@@ -131,6 +131,7 @@ json_t *schema_planet_rename (void);
 json_t *schema_planet_land (void);
 json_t *schema_planet_launch (void);
 json_t *schema_planet_transfer_ownership (void);
+json_t *schema_planet_claim (void);
 json_t *schema_planet_harvest (void);
 json_t *schema_planet_trade_port (void);
 json_t *schema_planet_port_construct (void);

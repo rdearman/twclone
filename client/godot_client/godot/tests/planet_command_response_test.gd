@@ -15,6 +15,9 @@ class FakeTransport extends RefCounted:
 	func poll(_delta: float = 0.0) -> void:
 		pass
 
+	func is_transport_connected() -> bool:
+		return true
+
 	func drain_events() -> Array:
 		return []
 
@@ -149,7 +152,7 @@ func _run() -> void:
 	await app._finish_command_reply(
 		{"status": "ok", "type": "combat.attack_planet", "data": {
 			"planet_id": 88, "attacker_remaining_fighters": 12,
-			"defender_remaining_fighters": 0, "captured": true, "enslaved_colonists": false,
+			"defender_remaining_fighters": 0, "captured": false, "ownership_changed": false, "defenses_defeated": true,
 		}},
 		{"label": "Attack planet", "command": "combat.attack_planet", "mutating": true, "data": {"planet_id": 77}},
 	)
@@ -162,7 +165,7 @@ func _run() -> void:
 	await app._finish_command_reply(
 		{"status": "ok", "type": "planet.info", "data": {
 			"planet_id": 77, "attacker_remaining_fighters": 12,
-			"defender_remaining_fighters": 0, "captured": true, "enslaved_colonists": false,
+			"defender_remaining_fighters": 0, "captured": false, "ownership_changed": false, "defenses_defeated": true,
 		}},
 		{"label": "Attack planet", "command": "combat.attack_planet", "mutating": true, "data": {"planet_id": 77}},
 	)
@@ -175,7 +178,7 @@ func _run() -> void:
 	await app._finish_command_reply(
 		{"status": "ok", "data": {
 			"planet_id": 77, "attacker_remaining_fighters": 12,
-			"defender_remaining_fighters": 0, "captured": true, "enslaved_colonists": false,
+			"defender_remaining_fighters": 0, "captured": false, "ownership_changed": false, "defenses_defeated": true,
 		}},
 		{"label": "Attack planet", "command": "combat.attack_planet", "mutating": true, "data": {"planet_id": 77}},
 	)
@@ -186,12 +189,12 @@ func _run() -> void:
 	await app._finish_command_reply(
 		{"status": "ok", "type": "combat.attack_planet", "data": {
 			"planet_id": 77, "attacker_remaining_fighters": 12,
-			"defender_remaining_fighters": 0, "captured": true, "enslaved_colonists": false,
+			"defender_remaining_fighters": 0, "captured": false, "ownership_changed": false, "defenses_defeated": true,
 		}},
 		{"label": "Attack planet", "command": "combat.attack_planet", "mutating": true, "data": {"planet_id": 77}},
 	)
-	_check(app.gameplay_view.notification_label.text.contains("captured: true"), "planet attack capture did not present the server-confirmed capture result")
-	_check(app.refresh_coordinator.calls.size() == 1, "planet attack capture did not refresh authoritative ownership state")
+	_check(app.gameplay_view.notification_label.text.contains("defenses defeated: true"), "planet attack result did not present the server-confirmed defense result")
+	_check(app.refresh_coordinator.calls.size() == 1, "planet attack did not refresh authoritative state")
 	if app.refresh_coordinator.calls.size() == 1:
 		_check(app.refresh_coordinator.calls[0]["domains"] == ["player", "ship", "sector"], "planet attack capture refreshed the wrong state domains")
 
@@ -199,23 +202,50 @@ func _run() -> void:
 	await app._finish_command_reply(
 		{"status": "ok", "type": "combat.attack_planet", "data": {
 			"planet_id": 77, "attacker_remaining_fighters": 0,
-			"defender_remaining_fighters": 4, "captured": false, "enslaved_colonists": false,
+			"defender_remaining_fighters": 4, "captured": false, "ownership_changed": false, "defenses_defeated": false,
 		}},
 		{"label": "Attack planet", "command": "combat.attack_planet", "mutating": true, "data": {"planet_id": 77}},
 	)
-	_check(app.gameplay_view.notification_label.text.contains("captured: false"), "planet attack loss did not present the authoritative non-capture result")
+	_check(app.gameplay_view.notification_label.text.contains("defenses defeated: false"), "planet attack loss did not present the authoritative defense result")
 	_check(app.refresh_coordinator.calls.size() == 1, "planet attack loss did not refresh authoritative state")
 
 	app.refresh_coordinator.calls.clear()
 	await app._finish_command_reply(
 		{"status": "ok", "type": "combat.attack_planet", "data": {
 			"planet_id": 77, "attacker_remaining_fighters": "0",
-			"defender_remaining_fighters": 4, "captured": false, "enslaved_colonists": false,
+			"defender_remaining_fighters": 4, "captured": false, "ownership_changed": false, "defenses_defeated": false,
 		}},
 		{"label": "Attack planet", "command": "combat.attack_planet", "mutating": true, "data": {"planet_id": 77}},
 	)
-	_check(app.gameplay_view.notification_label.text.contains("no authoritative loss/capture result"), "malformed planet loss/capture facts were presented")
+	_check(app.gameplay_view.notification_label.text.contains("no authoritative defense result"), "malformed planet defense facts were presented")
 	_check(app.refresh_coordinator.calls.size() == 1, "malformed planet result did not refresh authoritative state")
+
+	app.refresh_coordinator.calls.clear()
+	await app._finish_command_reply(
+		{"status": "ok", "type": "combat.attack_planet", "data": {
+			"planet_id": 77, "attacker_remaining_fighters": 12,
+			"defender_remaining_fighters": 0, "captured": true,
+			"ownership_changed": true, "defenses_defeated": true,
+		}},
+		{"label": "Attack planet", "command": "combat.attack_planet", "mutating": true, "data": {"planet_id": 77}},
+	)
+	_check(app.gameplay_view.notification_label.text.contains("no authoritative defense result"), "Godot presented a combat response that incorrectly transferred ownership")
+	_check(app.refresh_coordinator.calls.size() == 1, "contradictory combat response did not refresh authoritative state")
+
+	app.refresh_coordinator.calls.clear()
+	app._pending_game_commands.clear()
+	app._command_refresh_pending = false
+	app.gameplay_view.set_command_busy(false)
+	app._landed_planet_id = 77
+	app._landing_surface_ready = true
+	await app._finish_command_reply(
+		{"status": "ok", "type": "planet.claimed_v1", "data": {
+			"planet_id": 77, "owner_id": 3, "owner_type": "player", "assets_preserved": true,
+		}},
+		{"label": "Claim planet", "command": "planet.claim", "mutating": true, "data": {"planet_id": 77, "owner_type": "player"}},
+	)
+	_check(app.gameplay_view.notification_label.text.contains("Planet claimed"), "explicit landed planet claim was not confirmed in the UI: %s" % app.gameplay_view.notification_label.text)
+	_check(app.refresh_coordinator.calls.size() == 1, "successful claim did not reconcile planetary and player ownership state")
 
 	app.refresh_coordinator.calls.clear()
 	await app._finish_command_reply(

@@ -309,6 +309,19 @@
           }
         },
         {
+          "key": "o",
+          "label": "(O) Claim This Planet",
+          "action": {
+            "pycall": "planet_claim_flow"
+          },
+          "show_if": [
+            "on_planet"
+          ],
+          "hide_if": [
+            "is_earth_planet"
+          ]
+        },
+        {
           "key": "l",
           "label": "(L) Launch from Planet",
           "action": {

@@ -780,19 +780,19 @@ func _authoritative_price_label(item: Dictionary) -> String:
 	# A legacy port snapshot may contain only one generic `price`.  Do not
 	# present that value as two directional prices; trade.port_info now carries
 	# the server-calculated buy_price and sell_price fields.
-	var buy: Variant = _authoritative_price_field(item, "buy_price", "")
-	var sell: Variant = _authoritative_price_field(item, "sell_price", "")
-	if buy == null and sell == null:
+	var player_buy: Variant = _authoritative_price_field(item, "buy_price", "")
+	var player_sell: Variant = _authoritative_price_field(item, "sell_price", "")
+	if player_buy == null and player_sell == null:
 		var generic: Variant = _authoritative_price_field(item, "", "price")
 		return "PRICE %s" % str(generic) if generic != null else "—"
-	return "BUY %s · SELL %s" % ["—" if buy == null else str(buy), "—" if sell == null else str(sell)]
+	return "YOU SELL %s · YOU BUY %s" % ["—" if player_sell == null else str(player_sell), "—" if player_buy == null else str(player_buy)]
 
 func _price_label_for_commodity(code: String, item: Dictionary) -> String:
 	var quoted: Variant = _quoted_prices.get(code, null)
 	if quoted is Dictionary and not quoted.is_empty():
-		var buy: Variant = quoted.get("buy", null)
-		var sell: Variant = quoted.get("sell", null)
-		return "BUY %s · SELL %s" % ["—" if buy == null else str(buy), "—" if sell == null else str(sell)]
+		var player_buy: Variant = quoted.get("buy", null)
+		var player_sell: Variant = quoted.get("sell", null)
+		return "YOU SELL %s · YOU BUY %s" % ["—" if player_sell == null else str(player_sell), "—" if player_buy == null else str(player_buy)]
 	return _authoritative_price_label(item)
 
 func _hold_for_commodity(code: String) -> int:

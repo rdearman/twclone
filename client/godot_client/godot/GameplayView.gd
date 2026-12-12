@@ -1378,6 +1378,9 @@ func enter_planet_workflow(planet_id: int) -> void:
 	_planet_mode = true
 	sector_title.text = "PLANET SURFACE"
 	sector_subtitle.text = "LANDED · CURRENT PLANET"
+	var player_value: Variant = _snapshot.get("player", {})
+	var player: Dictionary = player_value if player_value is Dictionary else {}
+	planet_workflow.set_claim_context(player.get("corp_id", 0))
 	planet_workflow.open_planet(planet_id)
 
 func set_planet_information(data: Dictionary) -> void:

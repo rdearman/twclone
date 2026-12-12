@@ -576,6 +576,8 @@ static const command_entry_t k_command_registry[] = {
    "Transfer fighters between a landed ship and its planet",
    schema_planet_fighters_transfer, 0, false, NULL},
   {"planet.land", cmd_planet_land, "Land on a planet", schema_planet_land, 0, false, NULL},
+  {"planet.claim", cmd_planet_claim, "Claim the planet where you are landed",
+   schema_planet_claim, 0, false, NULL},
   {"planet.colonists.get", cmd_planet_colonists_get, "Get colonist info for planet",
    schema_planet_colonists_get, 0, false, NULL},
   {"planet.colonists.set", cmd_planet_colonists_set, "Transfer colonists to/from ship",

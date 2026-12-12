@@ -1527,6 +1527,10 @@ def compute_flags(ctx: Context) -> dict:
             or bool(ctx.state.get("towing_ship_id"))
         ),
         "on_planet": bool(ctx.state.get("on_planet")),
+        "is_earth_planet": (
+            ctx.state.get("on_planet") is True
+            and _authoritative_positive_integer_id(ctx.state.get("current_planet_id")) == 1
+        ),
         "planet_has_products": bool(ctx.state.get("planet_products_available")),
         "is_corp_member": bool(pl.get("corp_id")),
         "can_autopilot": bool(ctx.state.get("ap_route_plotted")),
@@ -7283,6 +7287,77 @@ def planet_overview_flow(ctx: Context):
         refresh_sector_and_display(ctx)
         return
     _print_planet_overview(planet)
+
+
+@register("planet_claim_flow")
+def planet_claim_flow(ctx: Context):
+    """Explicitly claim the currently landed-on planet; landing never claims."""
+    planet_id = _planet_id(ctx)
+    if planet_id is None:
+        print("Claim unavailable: land successfully and refresh the current planet first.")
+        return
+    if planet_id == 1:
+        print("Earth is protected and cannot be claimed.")
+        return
+
+    player = ctx.player_info.get("player") if isinstance(ctx.player_info, dict) else None
+    if not isinstance(player, dict):
+        player = ctx.player_info if isinstance(ctx.player_info, dict) else {}
+    corp_id = ctx.state.get("corp_id", player.get("corp_id"))
+    has_corporation = type(corp_id) is int and corp_id > 0
+    print(f"Claim planet {planet_id}:")
+    print("  P. Claim personally")
+    if has_corporation:
+        print("  C. Claim for your corporation")
+    choice = input("Ownership (P/C, blank to cancel): ").strip().lower()
+    if choice in {"", "q", "n"}:
+        print("Planet claim cancelled; ownership is unchanged.")
+        return
+    if choice in {"p", "personal", "player"}:
+        owner_type = "player"
+        owner_id = _authoritative_positive_integer_id(ctx.state.get("player_id"))
+    elif choice in {"c", "corp", "corporation"} and has_corporation:
+        owner_type = "corporation"
+        owner_id = corp_id
+    else:
+        print("Choose P for personal ownership or C for your eligible corporation.")
+        return
+    if owner_id is None or type(owner_id) is not int or owner_id <= 0:
+        print("Claim unavailable: the authenticated owner identity is not confirmed.")
+        return
+    confirm = input(f"Claim planet {planet_id} for {owner_type} ownership? (Y/N): ").strip().lower()
+    if confirm not in {"y", "yes"}:
+        print("Planet claim cancelled; ownership is unchanged.")
+        return
+
+    try:
+        response = ctx.conn.rpc("planet.claim", {
+            "planet_id": planet_id,
+            "owner_type": owner_type,
+        })
+    except (ConnectionError, OSError) as exc:
+        print(f"Planet claim outcome is uncertain after connection loss: {exc}")
+        print("Reconnect and inspect the planet owner before attempting another claim.")
+        return
+    ctx.state["last_rpc"] = response
+    if not _response_type_matches(response, "planet.claimed_v1"):
+        print(f"Planet claim refused: {_planet_error(response)}")
+        return
+    data = get_data(response)
+    data = data if isinstance(data, dict) else {}
+    expected_response_owner = "corp" if owner_type == "corporation" else "player"
+    if (data.get("planet_id") != planet_id
+            or data.get("owner_id") != owner_id
+            or data.get("owner_type") != expected_response_owner
+            or data.get("assets_preserved") is not True):
+        print("Claim response did not confirm the requested owner and preservation of surviving planetary assets.")
+        return
+    owner_label = "your corporation" if owner_type == "corporation" else "you"
+    print(f"Planet {planet_id} claimed by {owner_label}. Its surviving treasury, stock, population, infrastructure and defences remain with the planet.")
+    try:
+        _refresh_planet_overview(ctx, planet_id)
+    except (ConnectionError, OSError) as exc:
+        print(f"Ownership was confirmed; refreshed planet details are unavailable until reconnect: {exc}")
 
 
 def _read_nonnegative_target(label: str, current: int) -> Optional[int]:

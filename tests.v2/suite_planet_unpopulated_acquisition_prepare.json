@@ -1,110 +1,897 @@
 {
-  "test_suite_name": "V3 Unpopulated Planet Acquisition Prepare",
-  "description": "Ordinary-player capture, ownership transfer, conservation, denial and transactional rollback for empty planets.",
+  "test_suite_name": "V3 Planet Claim and Asset Transfer Acceptance",
+  "description": "Landed explicit claims transfer ownership of the existing planet and all surviving state without reset or duplication.",
   "tests": [
-    { "name": "Setup: acquiring ordinary player", "setup": "macro_auth_user", "username": "v3_unpop_acquirer", "password": "qa-password" },
-    { "name": "Setup: former planet owner", "setup": "macro_auth_user", "username": "v3_unpop_former_owner", "password": "qa-password" },
-    { "name": "Setup: unrelated player", "setup": "macro_auth_user", "username": "v3_unpop_outsider", "password": "qa-password" },
     {
-      "name": "Select a non-FedSpace sector",
-      "command": "sys.raw_sql_exec", "user": "admin",
-      "data": { "sql": "SELECT MIN(sector_id) FROM sectors WHERE sector_id > 10;" },
-      "expect": { "status": "ok" },
-      "save": { "planet_acq_sector": "data.rows.0.0" }
+      "name": "Disable scheduled gameplay ticks in this disposable acceptance database",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "INSERT INTO config(key,value,type) VALUES('test.deterministic_scheduler_enabled','1','int') ON CONFLICT(key) DO UPDATE SET value='1',type='int';"
+      },
+      "expect": {
+        "status": "ok"
+      }
     },
     {
-      "name": "Fund player bank account for corporation charter",
-      "command": "sys.raw_sql_exec", "user": "admin",
-      "data": { "sql": "UPDATE bank_accounts SET balance=100000 WHERE owner_type='player' AND owner_id=@{v3_unpop_acquirer_player_id} AND currency='CRD' AND is_active=TRUE;" },
-      "expect": { "status": "ok" }
+      "name": "Setup authenticated player v3_claimant",
+      "setup": "macro_auth_user",
+      "username": "v3_claimant",
+      "password": "qa-password"
     },
     {
-      "name": "Place players and ships at the test sector with combat capacity",
-      "command": "sys.raw_sql_exec", "user": "admin",
-      "data": { "sql": "UPDATE players SET sector_id=@{planet_acq_sector},lastplanet=0 WHERE player_id IN (@{v3_unpop_acquirer_player_id},@{v3_unpop_former_owner_player_id},@{v3_unpop_outsider_player_id});" },
-      "expect": { "status": "ok" }
-    },
-    { "name": "Set active ships at the test sector with combat capacity", "command": "sys.raw_sql_exec", "user": "admin", "data": { "sql": "UPDATE ships SET sector_id=@{planet_acq_sector},onplanet=FALSE,fighters=100 WHERE ship_id IN (SELECT ship_id FROM players WHERE player_id IN (@{v3_unpop_acquirer_player_id},@{v3_unpop_former_owner_player_id},@{v3_unpop_outsider_player_id}));" }, "expect": { "status": "ok" } },
-    {
-      "name": "Create deterministic unpopulated planets with conserved assets",
-      "command": "sys.raw_sql_exec", "user": "admin",
-      "data": { "sql": "INSERT INTO planets (planet_id,sector_id,name,owner_id,owner_type,class,population,population_type,colonists_unassigned,colonists_ore,colonists_org,colonists_eq,colonists_weapons,fighters,ore_on_hand,organics_on_hand,equipment_on_hand,created_by,type) SELECT x.planet_id,@{planet_acq_sector},x.name,@{v3_unpop_former_owner_player_id},'player','M',0,'UNPOPULATED',0,0,0,0,0,10,123,234,345,@{admin_player_id},(SELECT MIN(planettypes_id) FROM planettypes) FROM (VALUES (977740,'Unpopulated Acquisition QA'),(977741,'Unpopulated Rollback QA'),(977742,'Unpopulated Conflicting Claim QA')) AS x(planet_id,name) ON CONFLICT (planet_id) DO UPDATE SET sector_id=EXCLUDED.sector_id,name=EXCLUDED.name,owner_id=EXCLUDED.owner_id,owner_type='player',population=0,population_type='UNPOPULATED',colonists_unassigned=0,colonists_ore=0,colonists_org=0,colonists_eq=0,colonists_weapons=0,fighters=10,ore_on_hand=123,organics_on_hand=234,equipment_on_hand=345;" },
-      "expect": { "status": "ok" }
-    },
-    { "name": "Seed citadel treasuries on both deterministic worlds", "command": "sys.raw_sql_exec", "user": "admin", "data": { "sql": "INSERT INTO citadels(planet_id,level,treasury,owner_id) VALUES (977740,1,456,@{v3_unpop_former_owner_player_id}),(977741,1,789,@{v3_unpop_former_owner_player_id}) ON CONFLICT (planet_id) DO UPDATE SET level=1,treasury=EXCLUDED.treasury,owner_id=EXCLUDED.owner_id;" }, "expect": { "status": "ok" } },
-    { "name": "Refresh acquirer session location", "command": "player.my_info", "user": "v3_unpop_acquirer", "expect": { "status": "ok" } },
-    { "name": "Reject missing planet identity", "command": "combat.attack_planet", "user": "v3_unpop_acquirer", "data": {}, "expect": { "status": "error" } },
-    {
-      "name": "Install a database constraint to inject failure after combat begins",
-      "command": "sys.raw_sql_exec", "user": "admin",
-      "data": { "sql": "ALTER TABLE planets ADD CONSTRAINT v3_unpop_capture_rollback CHECK (planet_id <> 977741 OR owner_id=@{v3_unpop_former_owner_player_id});" },
-      "expect": { "status": "ok" }
+      "name": "Setup authenticated player v3_former_owner",
+      "setup": "macro_auth_user",
+      "username": "v3_former_owner",
+      "password": "qa-password"
     },
     {
-      "name": "Failed capture returns an error",
-      "command": "combat.attack_planet", "user": "v3_unpop_acquirer",
-      "data": { "planet_id": 977741, "enslave_colonists": false },
-      "expect": { "status": "error" }
+      "name": "Setup authenticated player v3_outsider",
+      "setup": "macro_auth_user",
+      "username": "v3_outsider",
+      "password": "qa-password"
     },
     {
-      "name": "Capture failure rolls back fighters, population, ownership, stock, treasury and event",
-      "command": "sys.raw_sql_exec", "user": "admin",
-      "data": { "sql": "SELECT CASE WHEN p.owner_id=@{v3_unpop_former_owner_player_id} AND p.owner_type='player' AND p.population=0 AND p.population_type='UNPOPULATED' AND p.colonists_unassigned+p.colonists_ore+p.colonists_org+p.colonists_eq+p.colonists_weapons=0 AND p.fighters=10 AND p.ore_on_hand=123 AND p.organics_on_hand=234 AND p.equipment_on_hand=345 AND c.treasury=789 AND s.fighters=100 AND NOT EXISTS (SELECT 1 FROM engine_events WHERE type='player.capture_planet.v1' AND payload LIKE '%977741%') THEN 1 ELSE 0 END FROM planets p JOIN citadels c USING(planet_id) JOIN players pl ON pl.player_id=@{v3_unpop_acquirer_player_id} JOIN ships s ON s.ship_id=pl.ship_id WHERE p.planet_id=977741;" },
-      "expect": { "status": "ok" },
-      "asserts": [{ "path": "data.rows.0.0", "op": "==", "value": 1 }]
+      "name": "Choose a non-FedSpace test sector",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT MIN(sector_id) FROM sectors WHERE sector_id > 10;"
+      },
+      "expect": {
+        "status": "ok"
+      },
+      "save": {
+        "claim_sector": "data.rows.0.0"
+      }
     },
-    { "name": "Remove fault injection after rollback assertion", "command": "sys.raw_sql_exec", "user": "admin", "data": { "sql": "ALTER TABLE planets DROP CONSTRAINT v3_unpop_capture_rollback;" }, "expect": { "status": "ok" } },
     {
-      "name": "Ordinary player captures an unpopulated planet",
-      "command": "combat.attack_planet", "user": "v3_unpop_acquirer",
-      "data": { "planet_id": 977740, "enslave_colonists": false },
-      "expect": { "status": "ok", "type": "combat.attack_planet" },
+      "name": "Fund corporation charters",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "UPDATE bank_accounts SET balance=500000 WHERE owner_type='player' AND owner_id IN (@{v3_claimant_player_id},@{v3_former_owner_player_id}) AND currency='CRD' AND is_active=TRUE;"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Move the ordinary players and ships to the deterministic sector",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "UPDATE players SET sector_id=@{claim_sector},lastplanet=NULL WHERE player_id IN (@{v3_claimant_player_id},@{v3_former_owner_player_id},@{v3_outsider_player_id});"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Move ordinary active ships to the deterministic sector",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "UPDATE ships SET sector_id=@{claim_sector},onplanet=FALSE,fighters=100 WHERE ship_id IN (SELECT ship_id FROM players WHERE player_id IN (@{v3_claimant_player_id},@{v3_former_owner_player_id},@{v3_outsider_player_id}));"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Create claimant corporation",
+      "command": "corp.create",
+      "user": "v3_claimant",
+      "data": {
+        "name": "V3 Planet Claim QA Claimant"
+      },
+      "expect": {
+        "status": "ok"
+      },
+      "save": {
+        "claimant_corp_id": "data.corp_id"
+      }
+    },
+    {
+      "name": "Create former-owner corporation",
+      "command": "corp.create",
+      "user": "v3_former_owner",
+      "data": {
+        "name": "V3 Planet Claim QA Former"
+      },
+      "expect": {
+        "status": "ok"
+      },
+      "save": {
+        "former_corp_id": "data.corp_id"
+      }
+    },
+    {
+      "name": "Seed a fully developed enemy-owned planet and all surviving assets",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "INSERT INTO planets (planet_id,sector_id,name,owner_id,owner_type,class,population,population_type,colonists_unassigned,colonists_ore,colonists_org,colonists_eq,colonists_weapons,fighters,ore_on_hand,organics_on_hand,equipment_on_hand,created_by,type,ore_production_remainder,organics_production_remainder,equipment_production_remainder,fighter_production_remainder,production_last_tick,fighter_production_last_tick) SELECT 977740,@{claim_sector},'Fully Developed Claim QA',@{v3_former_owner_player_id},'player','M',1200,'COLONIST',600,100,100,100,300,0,123,234,345,@{admin_player_id},MIN(planettypes_id),7,8,9,10,FLOOR(EXTRACT(EPOCH FROM NOW())/600)::integer,FLOOR(EXTRACT(EPOCH FROM NOW())/600)::integer FROM planettypes GROUP BY planettypes_id ORDER BY planettypes_id LIMIT 1 ON CONFLICT (planet_id) DO UPDATE SET sector_id=EXCLUDED.sector_id,name=EXCLUDED.name,owner_id=EXCLUDED.owner_id,owner_type=EXCLUDED.owner_type,population=EXCLUDED.population,population_type=EXCLUDED.population_type,colonists_unassigned=EXCLUDED.colonists_unassigned,colonists_ore=EXCLUDED.colonists_ore,colonists_org=EXCLUDED.colonists_org,colonists_eq=EXCLUDED.colonists_eq,colonists_weapons=EXCLUDED.colonists_weapons,fighters=0,ore_on_hand=123,organics_on_hand=234,equipment_on_hand=345,ore_production_remainder=7,organics_production_remainder=8,equipment_production_remainder=9,fighter_production_remainder=10,production_last_tick=FLOOR(EXTRACT(EPOCH FROM NOW())/600)::integer,fighter_production_last_tick=FLOOR(EXTRACT(EPOCH FROM NOW())/600)::integer;"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Seed full stocks, storage capacities, citadel, treasury, upgrades and defences",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "INSERT INTO planet_goods(planet_id,commodity,quantity,max_capacity,production_rate) VALUES (977740,'ORE',123,5000,14),(977740,'ORG',234,4000,15),(977740,'EQU',345,3000,16) ON CONFLICT(planet_id,commodity) DO UPDATE SET quantity=EXCLUDED.quantity,max_capacity=EXCLUDED.max_capacity,production_rate=EXCLUDED.production_rate;"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Seed complete planetary commodity ledger",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "INSERT INTO entity_stock(entity_type,entity_id,commodity_code,quantity,price) VALUES ('planet',977740,'ORE',123,0),('planet',977740,'ORG',234,0),('planet',977740,'EQU',345,0) ON CONFLICT(entity_type,entity_id,commodity_code) DO UPDATE SET quantity=EXCLUDED.quantity;"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Seed citadel treasury, upgrades and surviving defensive inventory",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "INSERT INTO citadels(planet_id,level,treasury,owner_id,planetaryshields,militaryreactionlevel,qcannonatmosphere,qcannonsector,construction_status,target_level,construction_start_time,construction_end_time,fighters,shields,torps,qtorps,qcannon,military) VALUES (977740,4,987,@{v3_former_owner_player_id},75,1,0,30,'upgrading',5,FLOOR(EXTRACT(EPOCH FROM NOW()))::integer,FLOOR(EXTRACT(EPOCH FROM NOW()))::integer+86400,37,31,8,5,7,3) ON CONFLICT(planet_id) DO UPDATE SET level=4,treasury=987,owner_id=EXCLUDED.owner_id,planetaryshields=75,militaryreactionlevel=1,qcannonatmosphere=0,qcannonsector=30,construction_status='upgrading',target_level=5,construction_start_time=EXCLUDED.construction_start_time,construction_end_time=EXCLUDED.construction_end_time,fighters=37,shields=31,torps=8,qtorps=5,qcannon=7,military=3;"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Refresh claimant location",
+      "command": "player.my_info",
+      "user": "v3_claimant",
+      "data": {},
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Claiming while in space is rejected",
+      "command": "planet.claim",
+      "user": "v3_claimant",
+      "data": {
+        "planet_id": 977740,
+        "owner_type": "player"
+      },
+      "expect": {
+        "status": "refused"
+      }
+    },
+    {
+      "name": "Land on enemy-owned undefended planet",
+      "command": "planet.land",
+      "user": "v3_claimant",
+      "data": {
+        "planet_id": 977740
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.land.success"
+      },
       "asserts": [
-        { "path": "data.planet_id", "op": "==", "value": 977740 },
-        { "path": "data.captured", "op": "==", "value": true },
-        { "path": "data.attacker_remaining_fighters", "op": "==", "value": 90 },
-        { "path": "data.defender_remaining_fighters", "op": "==", "value": 0 }
+        {
+          "path": "data.planet_id",
+          "op": "==",
+          "value": 977740
+        }
       ]
     },
     {
-      "name": "Capture preserves unpopulated state, zero allocations, stock and citadel treasury",
-      "command": "sys.raw_sql_exec", "user": "admin",
-      "data": { "sql": "SELECT CASE WHEN p.owner_id=@{v3_unpop_acquirer_player_id} AND p.owner_type='player' AND p.population=0 AND p.population_type='UNPOPULATED' AND p.colonists_unassigned+p.colonists_ore+p.colonists_org+p.colonists_eq+p.colonists_weapons=0 AND p.fighters=0 AND p.ore_on_hand=123 AND p.organics_on_hand=234 AND p.equipment_on_hand=345 AND c.treasury=456 AND s.fighters=90 AND (SELECT COUNT(*) FROM engine_events WHERE type='player.capture_planet.v1' AND payload LIKE '%977740%')=1 THEN 1 ELSE 0 END FROM planets p JOIN citadels c USING(planet_id) JOIN players pl ON pl.player_id=@{v3_unpop_acquirer_player_id} JOIN ships s ON s.ship_id=pl.ship_id WHERE p.planet_id=977740;" },
-      "expect": { "status": "ok" },
-      "asserts": [{ "path": "data.rows.0.0", "op": "==", "value": 1 }]
+      "name": "Landing alone leaves ownership untouched",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT CASE WHEN owner_id=@{v3_former_owner_player_id} AND owner_type='player' AND population=1200 AND colonists_unassigned=600 AND ore_on_hand=123 AND (SELECT treasury FROM citadels WHERE planet_id=977740)=987 THEN 1 ELSE 0 END FROM planets WHERE planet_id=977740;"
+      },
+      "expect": {
+        "status": "ok"
+      },
+      "asserts": [
+        {
+          "path": "data.rows.0.0",
+          "op": "==",
+          "value": 1
+        }
+      ]
     },
-    { "name": "Planet information response agrees with captured owner and unpopulated state", "command": "planet.info", "user": "v3_unpop_acquirer", "data": { "planet_id": 977740 }, "expect": { "status": "ok", "type": "planet.info" }, "asserts": [{ "path": "data.planet_id", "op": "==", "value": 977740 }, { "path": "data.owner_id", "op": "==", "value": "@{v3_unpop_acquirer_player_id}" }, { "path": "data.owner_type", "op": "==", "value": "player" }, { "path": "data.population", "op": "==", "value": 0 }, { "path": "data.population_type", "op": "==", "value": "UNPOPULATED" }, { "path": "data.fighters", "op": "==", "value": 0 }] },
-    { "name": "Former owner cannot transfer a captured planet", "command": "planet.transfer_ownership", "user": "v3_unpop_former_owner", "data": { "planet_id": 977740, "target_id": "@{v3_unpop_outsider_player_id}", "target_type": "player" }, "expect": { "status": "error" } },
     {
-      "name": "Denied former-owner transfer leaves the captured state unchanged",
-      "command": "sys.raw_sql_exec", "user": "admin",
-      "data": { "sql": "SELECT CASE WHEN owner_id=@{v3_unpop_acquirer_player_id} AND owner_type='player' AND population=0 AND population_type='UNPOPULATED' AND fighters=0 AND ore_on_hand=123 AND organics_on_hand=234 AND equipment_on_hand=345 THEN 1 ELSE 0 END FROM planets WHERE planet_id=977740;" },
-      "expect": { "status": "ok" }, "asserts": [{ "path": "data.rows.0.0", "op": "==", "value": 1 }]
+      "name": "Capture pre-claim event count for rollback assertion",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT COUNT(*) FROM engine_events WHERE type='planet.claimed.v1' AND payload LIKE '%977740%';"
+      },
+      "expect": {
+        "status": "ok"
+      },
+      "save": {
+        "claim_events_before": "data.rows.0.0"
+      }
     },
     {
-      "name": "Inject a competing ownership change at the capture compare-and-set boundary",
-      "command": "sys.raw_sql_exec", "user": "admin",
-      "data": { "sql": "CREATE FUNCTION v3_qa_competing_planet_claim() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.ship_id=(SELECT ship_id FROM players WHERE player_id=@{v3_unpop_acquirer_player_id}) AND NEW.fighters<OLD.fighters THEN UPDATE planets SET owner_id=@{v3_unpop_outsider_player_id} WHERE planet_id=977742; END IF; RETURN NEW; END; $$;" },
-      "expect": { "status": "ok" }
+      "name": "Inject owner-update constraint to force claim transaction rollback",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "ALTER TABLE planets ADD CONSTRAINT qa_claim_rollback CHECK (planet_id<>977740 OR owner_id=@{v3_former_owner_player_id});"
+      },
+      "expect": {
+        "status": "ok"
+      }
     },
-    { "name": "Install competing-claim trigger", "command": "sys.raw_sql_exec", "user": "admin", "data": { "sql": "CREATE TRIGGER v3_qa_competing_planet_claim BEFORE UPDATE OF fighters ON ships FOR EACH ROW EXECUTE FUNCTION v3_qa_competing_planet_claim();" }, "expect": { "status": "ok" } },
-    { "name": "Reject a stale capture after a competing owner change", "command": "combat.attack_planet", "user": "v3_unpop_acquirer", "data": { "planet_id": 977742, "enslave_colonists": false }, "expect": { "status": "error" } },
     {
-      "name": "Competing ownership change and combat costs roll back atomically",
-      "command": "sys.raw_sql_exec", "user": "admin",
-      "data": { "sql": "SELECT CASE WHEN p.owner_id=@{v3_unpop_former_owner_player_id} AND p.owner_type='player' AND p.population=0 AND p.population_type='UNPOPULATED' AND p.fighters=10 AND s.fighters=90 AND NOT EXISTS (SELECT 1 FROM engine_events WHERE type='player.capture_planet.v1' AND payload LIKE '%977742%') THEN 1 ELSE 0 END FROM planets p JOIN players pl ON pl.player_id=@{v3_unpop_acquirer_player_id} JOIN ships s ON s.ship_id=pl.ship_id WHERE p.planet_id=977742;" },
-      "expect": { "status": "ok" }, "asserts": [{ "path": "data.rows.0.0", "op": "==", "value": 1 }]
+      "name": "Forced claim transaction failure is rejected",
+      "command": "planet.claim",
+      "user": "v3_claimant",
+      "data": {
+        "planet_id": 977740,
+        "owner_type": "player"
+      },
+      "expect": {
+        "status": "error"
+      }
     },
-    { "name": "Remove competing-claim trigger", "command": "sys.raw_sql_exec", "user": "admin", "data": { "sql": "DROP TRIGGER v3_qa_competing_planet_claim ON ships;" }, "expect": { "status": "ok" } },
-    { "name": "Remove competing-claim trigger function", "command": "sys.raw_sql_exec", "user": "admin", "data": { "sql": "DROP FUNCTION v3_qa_competing_planet_claim();" }, "expect": { "status": "ok" } },
-    { "name": "Create corporation through the player workflow", "command": "corp.create", "user": "v3_unpop_acquirer", "data": { "name": "Unpopulated World QA" }, "expect": { "status": "ok" }, "save": { "unpop_corp_id": "data.corp_id" } },
-    { "name": "Transfer the planet from player ownership to corporation ownership", "command": "planet.transfer_ownership", "user": "v3_unpop_acquirer", "data": { "planet_id": 977740, "target_id": "@{unpop_corp_id}", "target_type": "corp" }, "expect": { "status": "ok", "type": "planet.transfer_ownership.success" } },
-    { "name": "Verify corporation ownership and all empty-world assets after transfer", "command": "sys.raw_sql_exec", "user": "admin", "data": { "sql": "SELECT CASE WHEN p.owner_id=@{unpop_corp_id} AND p.owner_type IN ('corp','corporation') AND p.population=0 AND p.population_type='UNPOPULATED' AND p.colonists_unassigned+p.colonists_ore+p.colonists_org+p.colonists_eq+p.colonists_weapons=0 AND p.ore_on_hand=123 AND p.organics_on_hand=234 AND p.equipment_on_hand=345 AND c.treasury=456 THEN 1 ELSE 0 END FROM planets p JOIN citadels c USING(planet_id) WHERE p.planet_id=977740;" }, "expect": { "status": "ok" }, "asserts": [{ "path": "data.rows.0.0", "op": "==", "value": 1 }] },
-    { "name": "Corporation-owned planet info returns authoritative corporation ownership", "command": "planet.info", "user": "v3_unpop_acquirer", "data": { "planet_id": 977740 }, "expect": { "status": "ok", "type": "planet.info" }, "asserts": [{ "path": "data.planet_id", "op": "==", "value": 977740 }, { "path": "data.owner_id", "op": "==", "value": "@{unpop_corp_id}" }, { "path": "data.owner_type", "op": "==", "value": "corp" }, { "path": "data.population_type", "op": "==", "value": "UNPOPULATED" }] },
-    { "name": "Reject unsupported ownership target type", "command": "planet.transfer_ownership", "user": "v3_unpop_acquirer", "data": { "planet_id": 977740, "target_id": "@{v3_unpop_acquirer_player_id}", "target_type": "alliance" }, "expect": { "status": "error" } },
-    { "name": "Reject nonexistent ownership target", "command": "planet.transfer_ownership", "user": "v3_unpop_acquirer", "data": { "planet_id": 977740, "target_id": 2147483000, "target_type": "player" }, "expect": { "status": "error" } },
-    { "name": "Transfer ownership from corporation back to the ordinary player", "command": "planet.transfer_ownership", "user": "v3_unpop_acquirer", "data": { "planet_id": 977740, "target_id": "@{v3_unpop_acquirer_player_id}", "target_type": "player" }, "expect": { "status": "ok", "type": "planet.transfer_ownership.success" } },
-    { "name": "Persist final player owner and conserved planet state before restart", "command": "sys.raw_sql_exec", "user": "admin", "data": { "sql": "SELECT CASE WHEN p.owner_id=@{v3_unpop_acquirer_player_id} AND p.owner_type='player' AND p.population=0 AND p.population_type='UNPOPULATED' AND p.colonists_unassigned+p.colonists_ore+p.colonists_org+p.colonists_eq+p.colonists_weapons=0 AND p.fighters=0 AND p.ore_on_hand=123 AND p.organics_on_hand=234 AND p.equipment_on_hand=345 AND c.treasury=456 THEN 1 ELSE 0 END FROM planets p JOIN citadels c USING(planet_id) WHERE p.planet_id=977740;" }, "expect": { "status": "ok" }, "asserts": [{ "path": "data.rows.0.0", "op": "==", "value": 1 }] },
-    { "name": "Logout after ownership transitions", "command": "auth.logout", "user": "v3_unpop_acquirer", "expect": { "status": "ok" } }
+    {
+      "name": "Claim rollback preserves owner and all planet assets and emits no claim event",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT CASE WHEN p.owner_id=@{v3_former_owner_player_id} AND p.owner_type='player' AND p.population=1200 AND p.population_type='COLONIST' AND p.colonists_unassigned=600 AND p.colonists_ore=100 AND p.colonists_org=100 AND p.colonists_eq=100 AND p.colonists_weapons=300 AND p.ore_on_hand=123 AND p.organics_on_hand=234 AND p.equipment_on_hand=345 AND p.ore_production_remainder=7 AND p.organics_production_remainder=8 AND p.equipment_production_remainder=9 AND p.colonists_mil=0 AND (SELECT COUNT(*) FROM planet_goods WHERE planet_id=977740 AND ((commodity='ORE' AND quantity=123 AND max_capacity=5000 AND production_rate=14) OR (commodity='ORG' AND quantity=234 AND max_capacity=4000 AND production_rate=15) OR (commodity='EQU' AND quantity=345 AND max_capacity=3000 AND production_rate=16)))=3 AND p.fighter_production_remainder=10 AND c.level=4 AND c.treasury=987 AND c.planetaryshields=75 AND c.fighters=37 AND c.shields=31 AND c.torps=8 AND c.qtorps=5 AND c.qcannon=7 AND c.military=3 AND (SELECT COUNT(*) FROM engine_events WHERE type='planet.claimed.v1' AND payload LIKE '%977740%')=@{claim_events_before} THEN 1 ELSE 0 END FROM planets p JOIN citadels c USING(planet_id) WHERE p.planet_id=977740;"
+      },
+      "expect": {
+        "status": "ok"
+      },
+      "asserts": [
+        {
+          "path": "data.rows.0.0",
+          "op": "==",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "name": "Remove rollback injection after atomicity verification",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "ALTER TABLE planets DROP CONSTRAINT qa_claim_rollback;"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Claim enemy planet personally",
+      "command": "planet.claim",
+      "user": "v3_claimant",
+      "data": {
+        "planet_id": 977740,
+        "owner_type": "player"
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.claimed_v1"
+      },
+      "asserts": [
+        {
+          "path": "data.owner_id",
+          "op": "==",
+          "value": "@{v3_claimant_player_id}"
+        },
+        {
+          "path": "data.owner_type",
+          "op": "==",
+          "value": "player"
+        },
+        {
+          "path": "data.assets_preserved",
+          "op": "==",
+          "value": true
+        }
+      ]
+    },
+    {
+      "name": "Verify exact planet, stock, production, treasury, citadel and defense conservation",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT CASE WHEN p.owner_id=@{v3_claimant_player_id} AND p.owner_type='player' AND p.population=1200 AND p.population_type='COLONIST' AND p.colonists_unassigned=600 AND p.colonists_ore=100 AND p.colonists_org=100 AND p.colonists_eq=100 AND p.colonists_weapons=300 AND p.fighters=0 AND p.ore_on_hand=123 AND p.organics_on_hand=234 AND p.equipment_on_hand=345 AND p.ore_production_remainder=7 AND p.organics_production_remainder=8 AND p.equipment_production_remainder=9 AND p.colonists_mil=0 AND (SELECT COUNT(*) FROM planet_goods WHERE planet_id=977740 AND ((commodity='ORE' AND quantity=123 AND max_capacity=5000 AND production_rate=14) OR (commodity='ORG' AND quantity=234 AND max_capacity=4000 AND production_rate=15) OR (commodity='EQU' AND quantity=345 AND max_capacity=3000 AND production_rate=16)))=3 AND p.fighter_production_remainder=10 AND c.level=4 AND c.treasury=987 AND c.planetaryshields=75 AND c.fighters=37 AND c.shields=31 AND c.torps=8 AND c.qtorps=5 AND c.qcannon=7 AND c.military=3 AND c.militaryreactionlevel=1 AND c.qcannonatmosphere=0 AND c.qcannonsector=30 AND c.construction_status='upgrading' AND c.target_level=5 AND c.construction_end_time>c.construction_start_time AND c.construction_end_time>EXTRACT(EPOCH FROM NOW())::integer AND (SELECT quantity FROM entity_stock WHERE entity_type='planet' AND entity_id=p.planet_id AND commodity_code='ORE')=123 AND (SELECT quantity FROM entity_stock WHERE entity_type='planet' AND entity_id=p.planet_id AND commodity_code='ORG')=234 AND (SELECT quantity FROM entity_stock WHERE entity_type='planet' AND entity_id=p.planet_id AND commodity_code='EQU')=345 AND (SELECT quantity FROM planet_goods WHERE planet_id=p.planet_id AND commodity='ORE')=123 THEN 1 ELSE 0 END FROM planets p JOIN citadels c USING(planet_id) WHERE p.planet_id=977740;"
+      },
+      "expect": {
+        "status": "ok"
+      },
+      "asserts": [
+        {
+          "path": "data.rows.0.0",
+          "op": "==",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "name": "Repeated claim by the same owner is idempotent",
+      "command": "planet.claim",
+      "user": "v3_claimant",
+      "data": {
+        "planet_id": 977740,
+        "owner_type": "player"
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.claimed_v1"
+      },
+      "asserts": [
+        {
+          "path": "data.already_owner",
+          "op": "==",
+          "value": true
+        }
+      ]
+    },
+    {
+      "name": "Former owner loses ownership-only access",
+      "command": "planet.info",
+      "user": "v3_former_owner",
+      "data": {
+        "planet_id": 977740
+      },
+      "expect": {
+        "status": "error"
+      },
+      "asserts": [
+        {
+          "path": "error.code",
+          "op": "==",
+          "value": 1703
+        }
+      ]
+    },
+    {
+      "name": "Land and claim the same planet for the current eligible corporation",
+      "command": "planet.claim",
+      "user": "v3_claimant",
+      "data": {
+        "planet_id": 977740,
+        "owner_type": "corporation"
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.claimed_v1"
+      },
+      "asserts": [
+        {
+          "path": "data.owner_id",
+          "op": "==",
+          "value": "@{claimant_corp_id}"
+        },
+        {
+          "path": "data.owner_type",
+          "op": "==",
+          "value": "corp"
+        },
+        {
+          "path": "data.assets_preserved",
+          "op": "==",
+          "value": true
+        }
+      ]
+    },
+    {
+      "name": "New corporation owner can read the claimed planet",
+      "command": "planet.info",
+      "user": "v3_claimant",
+      "data": {
+        "planet_id": 977740
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.info"
+      },
+      "asserts": [
+        {
+          "path": "data.owner_id",
+          "op": "==",
+          "value": "@{claimant_corp_id}"
+        },
+        {
+          "path": "data.owner_type",
+          "op": "==",
+          "value": "corp"
+        },
+        {
+          "path": "data.owner_id",
+          "op": "==",
+          "value": "@{claimant_corp_id}"
+        }
+      ]
+    },
+    {
+      "name": "Launch after corporation claim to verify ownership permissions outside landing access",
+      "command": "planet.launch",
+      "user": "v3_claimant",
+      "data": {
+        "planet_id": 977740
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.launch.success"
+      }
+    },
+    {
+      "name": "Corporate owner retains planet access after leaving it",
+      "command": "planet.info",
+      "user": "v3_claimant",
+      "data": {
+        "planet_id": 977740
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.info"
+      },
+      "asserts": [
+        {
+          "path": "data.owner_id",
+          "op": "==",
+          "value": "@{claimant_corp_id}"
+        },
+        {
+          "path": "data.owner_type",
+          "op": "==",
+          "value": "corp"
+        }
+      ]
+    },
+    {
+      "name": "Former personal owner has no access when no longer landed",
+      "command": "planet.info",
+      "user": "v3_former_owner",
+      "data": {
+        "planet_id": 977740
+      },
+      "expect": {
+        "status": "error"
+      },
+      "asserts": [
+        {
+          "path": "error.code",
+          "op": "==",
+          "value": 1703
+        }
+      ]
+    },
+    {
+      "name": "Land again before transferring ownership back to the player",
+      "command": "planet.land",
+      "user": "v3_claimant",
+      "data": {
+        "planet_id": 977740
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.land.success"
+      }
+    },
+    {
+      "name": "Previous individual owner loses access after corporation claim",
+      "command": "planet.info",
+      "user": "v3_former_owner",
+      "data": {
+        "planet_id": 977740
+      },
+      "expect": {
+        "status": "error"
+      },
+      "asserts": [
+        {
+          "path": "error.code",
+          "op": "==",
+          "value": 1703
+        }
+      ]
+    },
+    {
+      "name": "Claim back to personal ownership without replacing planetary assets",
+      "command": "planet.claim",
+      "user": "v3_claimant",
+      "data": {
+        "planet_id": 977740,
+        "owner_type": "player"
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.claimed_v1"
+      }
+    },
+    {
+      "name": "Verify all asset values remain exact after player corporation player transfers",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT CASE WHEN p.owner_id=@{v3_claimant_player_id} AND p.owner_type='player' AND p.population=1200 AND p.colonists_unassigned=600 AND p.colonists_ore=100 AND p.colonists_org=100 AND p.colonists_eq=100 AND p.colonists_weapons=300 AND p.ore_on_hand=123 AND p.organics_on_hand=234 AND p.equipment_on_hand=345 AND p.ore_production_remainder=7 AND p.organics_production_remainder=8 AND p.equipment_production_remainder=9 AND p.fighter_production_remainder=10 AND c.treasury=987 AND c.owner_id=@{v3_claimant_player_id} AND c.level=4 AND c.planetaryshields=75 AND (SELECT SUM(quantity) FROM entity_stock WHERE entity_type='planet' AND entity_id=977740)=702 AND (SELECT COUNT(*) FROM entity_stock WHERE entity_type='planet' AND entity_id=977740)=3 THEN 1 ELSE 0 END FROM planets p JOIN citadels c USING(planet_id) WHERE p.planet_id=977740;"
+      },
+      "expect": {
+        "status": "ok"
+      },
+      "asserts": [
+        {
+          "path": "data.rows.0.0",
+          "op": "==",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "name": "Land outsider on unguarded planet and reject unauthorized corporation claim",
+      "command": "planet.land",
+      "user": "v3_outsider",
+      "data": {
+        "planet_id": 977740
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.land.success"
+      }
+    },
+    {
+      "name": "Unauthorized player cannot claim for another corporation",
+      "command": "planet.claim",
+      "user": "v3_outsider",
+      "data": {
+        "planet_id": 977740,
+        "owner_type": "corporation"
+      },
+      "expect": {
+        "status": "refused"
+      }
+    },
+    {
+      "name": "Unauthorized claim leaves owner and all values unchanged",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT CASE WHEN owner_id=@{v3_claimant_player_id} AND owner_type='player' AND population=1200 AND colonists_unassigned=600 AND ore_on_hand=123 AND (SELECT treasury FROM citadels WHERE planet_id=977740)=987 THEN 1 ELSE 0 END FROM planets WHERE planet_id=977740;"
+      },
+      "expect": {
+        "status": "ok"
+      },
+      "asserts": [
+        {
+          "path": "data.rows.0.0",
+          "op": "==",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "name": "Fund outsider corporation charter",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "UPDATE bank_accounts SET balance=500000 WHERE owner_type='player' AND owner_id=@{v3_outsider_player_id} AND currency='CRD' AND is_active=TRUE;"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Create new eligible corporation while outsider remains landed",
+      "command": "corp.create",
+      "user": "v3_outsider",
+      "data": {
+        "name": "V3 Planet Claim QA New Corporation"
+      },
+      "expect": {
+        "status": "ok"
+      },
+      "save": {
+        "outsider_corp_id": "data.corp_id"
+      }
+    },
+    {
+      "name": "Prepare existing planet as owned by former corporation for transfer case",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "UPDATE planets SET owner_id=@{former_corp_id},owner_type='corp' WHERE planet_id=977740;"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Outsider explicitly lands after corporation creation before claiming",
+      "command": "planet.land",
+      "user": "v3_outsider",
+      "data": {
+        "planet_id": 977740
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.land.success"
+      }
+    },
+    {
+      "name": "Former corporation member can read its still-owned planet before transfer",
+      "command": "planet.info",
+      "user": "v3_former_owner",
+      "data": {
+        "planet_id": 977740
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.info"
+      }
+    },
+    {
+      "name": "Claim former corporation planet for a different eligible corporation",
+      "command": "planet.claim",
+      "user": "v3_outsider",
+      "data": {
+        "planet_id": 977740,
+        "owner_type": "corporation"
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.claimed_v1"
+      },
+      "asserts": [
+        {
+          "path": "data.owner_id",
+          "op": "==",
+          "value": "@{outsider_corp_id}"
+        },
+        {
+          "path": "data.owner_type",
+          "op": "==",
+          "value": "corp"
+        },
+        {
+          "path": "data.assets_preserved",
+          "op": "==",
+          "value": true
+        }
+      ]
+    },
+    {
+      "name": "New corporation gains access and former corporation loses ownership access",
+      "command": "planet.info",
+      "user": "v3_outsider",
+      "data": {
+        "planet_id": 977740
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.info"
+      },
+      "asserts": [
+        {
+          "path": "data.owner_id",
+          "op": "==",
+          "value": "@{outsider_corp_id}"
+        },
+        {
+          "path": "data.owner_id",
+          "op": "==",
+          "value": "@{outsider_corp_id}"
+        }
+      ]
+    },
+    {
+      "name": "Launch after corporation-to-corporation claim",
+      "command": "planet.launch",
+      "user": "v3_outsider",
+      "data": {
+        "planet_id": 977740
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.launch.success"
+      }
+    },
+    {
+      "name": "New corporation retains control after claimant departs",
+      "command": "planet.info",
+      "user": "v3_outsider",
+      "data": {
+        "planet_id": 977740
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.info"
+      },
+      "asserts": [
+        {
+          "path": "data.owner_id",
+          "op": "==",
+          "value": "@{outsider_corp_id}"
+        },
+        {
+          "path": "data.owner_type",
+          "op": "==",
+          "value": "corp"
+        }
+      ]
+    },
+    {
+      "name": "Former corporation member loses access after transfer",
+      "command": "planet.info",
+      "user": "v3_former_owner",
+      "data": {
+        "planet_id": 977740
+      },
+      "expect": {
+        "status": "error"
+      },
+      "asserts": [
+        {
+          "path": "error.code",
+          "op": "==",
+          "value": 1703
+        }
+      ]
+    },
+    {
+      "name": "Corporation-to-corporation claim leaves all surviving planet assets exactly once",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT CASE WHEN p.owner_id=@{outsider_corp_id} AND p.owner_type='corp' AND p.population=1200 AND p.population_type='COLONIST' AND p.colonists_unassigned=600 AND p.colonists_ore=100 AND p.colonists_org=100 AND p.colonists_eq=100 AND p.colonists_weapons=300 AND p.fighters=0 AND p.ore_on_hand=123 AND p.organics_on_hand=234 AND p.equipment_on_hand=345 AND p.ore_production_remainder=7 AND p.organics_production_remainder=8 AND p.equipment_production_remainder=9 AND p.fighter_production_remainder=10 AND c.treasury=987 AND c.level=4 AND c.planetaryshields=75 AND (SELECT SUM(quantity) FROM entity_stock WHERE entity_type='planet' AND entity_id=977740)=702 AND (SELECT COUNT(*) FROM entity_stock WHERE entity_type='planet' AND entity_id=977740)=3 AND (SELECT COUNT(*) FROM planets WHERE planet_id=977740)=1 THEN 1 ELSE 0 END FROM planets p JOIN citadels c USING(planet_id) WHERE p.planet_id=977740;"
+      },
+      "expect": {
+        "status": "ok"
+      },
+      "asserts": [
+        {
+          "path": "data.rows.0.0",
+          "op": "==",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "name": "Reject Earth claim irrespective of claimant landing status",
+      "command": "planet.claim",
+      "user": "v3_claimant",
+      "data": {
+        "planet_id": 1,
+        "owner_type": "player"
+      },
+      "expect": {
+        "status": "refused"
+      }
+    },
+    {
+      "name": "Create a non-Earth planet in sector 1",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "INSERT INTO planets(planet_id,sector_id,name,owner_id,owner_type,class,population,population_type,fighters,created_by,type) SELECT 977743,1,'Sector One Claim QA',@{v3_former_owner_player_id},'player','M',0,'UNPOPULATED',0,@{admin_player_id},MIN(planettypes_id) FROM planettypes GROUP BY planettypes_id ORDER BY planettypes_id LIMIT 1 ON CONFLICT(planet_id) DO UPDATE SET sector_id=1,owner_id=@{v3_former_owner_player_id},owner_type='player',fighters=0,population=0,population_type='UNPOPULATED';"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Move claimant to sector 1",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "UPDATE players SET sector_id=1,lastplanet=NULL WHERE player_id=@{v3_claimant_player_id};"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Move claimant ship to sector 1",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "UPDATE ships SET sector_id=1,onplanet=FALSE WHERE ship_id=(SELECT ship_id FROM players WHERE player_id=@{v3_claimant_player_id});"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Refresh claimant after sector move",
+      "command": "player.my_info",
+      "user": "v3_claimant",
+      "data": {},
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Land on otherwise eligible sector 1 planet",
+      "command": "planet.land",
+      "user": "v3_claimant",
+      "data": {
+        "planet_id": 977743
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.land.success"
+      }
+    },
+    {
+      "name": "Claim non-Earth planet in sector 1",
+      "command": "planet.claim",
+      "user": "v3_claimant",
+      "data": {
+        "planet_id": 977743,
+        "owner_type": "player"
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.claimed_v1"
+      },
+      "asserts": [
+        {
+          "path": "data.owner_id",
+          "op": "==",
+          "value": "@{v3_claimant_player_id}"
+        }
+      ]
+    },
+    {
+      "name": "Persist claim across logout and reauthentication",
+      "command": "auth.logout",
+      "user": "v3_claimant",
+      "data": {},
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Reconnect claimant",
+      "command": "auth.login",
+      "user": "v3_claimant",
+      "data": {
+        "username": "v3_claimant",
+        "passwd": "qa-password"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Verify ownership remains after reconnect",
+      "command": "planet.info",
+      "user": "v3_claimant",
+      "data": {
+        "planet_id": 977743
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.info"
+      },
+      "asserts": [
+        {
+          "path": "data.owner_id",
+          "op": "==",
+          "value": "@{v3_claimant_player_id}"
+        },
+        {
+          "path": "data.owner_type",
+          "op": "==",
+          "value": "player"
+        }
+      ]
+    }
   ]
 }

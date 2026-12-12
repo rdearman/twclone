@@ -419,6 +419,9 @@ class PlanetaryServerContractTests(unittest.TestCase):
         self.assertIn("Could not revalidate landing state.", land)
         self.assertIn("tx_player_sector", land)
         self.assertIn("tx_can_land", land)
+        self.assertIn("current_fighters <= 0", land)
+        self.assertIn("current_level >= 5 && current_shields > 0", land)
+        self.assertNotIn("&& !active_citadel", land)
         self.assertIn("db_tx_rollback (db, NULL)", land)
         self.assertIn("db_tx_commit (db, &txerr)", land)
         # Policy changes must not race the turn-consuming write after the
@@ -426,7 +429,7 @@ class PlanetaryServerContractTests(unittest.TestCase):
         self.assertIn("tx_cluster_id", land)
         self.assertIn("repo_clusters_get_player_banned (db, tx_cluster_id", land)
         self.assertIn("db_player_get_alignment (db, ctx->player_id, &tx_alignment)", land)
-        self.assertIn("tx_alignment < 0 && tx_planet_sector == 1", land)
+        self.assertIn("tx_alignment < 0 && h_is_terra (planet_id, tx_planet_sector)", land)
         self.assertLess(land.index("Could not revalidate landing permissions."),
                         land.index("h_consume_player_turn"))
 
@@ -449,8 +452,9 @@ class PlanetaryServerContractTests(unittest.TestCase):
             "Reject owner landing with zero turns",
             "Verify zero-turn landing preserved state",
             "Reject malformed owner landing without mutation",
-            "Undefended outsider landing is refused without damage",
-            "Verify undefended ship unchanged and not landed",
+            "Undefended outsider may land without changing ownership",
+            "Outsider launches before independent defense scenarios",
+            "Verify foreign ship landed without changing ownership",
             "Planet owner bypasses its armed Quasar defense",
         }
         self.assertTrue(required.issubset(names))
@@ -535,26 +539,33 @@ class PlanetaryServerContractTests(unittest.TestCase):
         self.assertIn("db_tx_commit", repository)
         self.assertIn("db_tx_rollback", repository)
 
-    def test_capture_population_choice_is_server_validated_and_atomic(self):
-        handler = self.planets.split("cmd_combat_attack_planet", 1)[1].split(
+    def test_planet_claim_is_explicit_landed_atomic_and_preserves_existing_planet(self):
+        handler = self.planets.split("h_planet_claim (", 1)[1].split(
+            "int\ncmd_planet_claim", 1
+        )[0]
+        self.assertIn("DB_TX_IMMEDIATE", handler)
+        self.assertIn("FOR UPDATE OF p,pl,s", handler)
+        self.assertIn("landed_planet_id != planet_id", handler)
+        self.assertIn("planet_id == 1", handler)
+        self.assertIn("UPDATE planets SET owner_id={1},owner_type={2} WHERE planet_id={3}", handler)
+        self.assertIn('"planet.claimed.v1"', handler)
+        self.assertIn("assets_preserved", handler)
+        self.assertNotIn("DELETE FROM planets", handler)
+        self.assertNotIn("INSERT INTO planets", handler)
+        self.assertIn('"planet.claim", cmd_planet_claim', self.loop)
+        self.assertNotIn("db_planets_capture", self.planet_repo)
+
+    def test_planet_combat_never_changes_ownership_or_population(self):
+        attack = self.planets.split("cmd_combat_attack_planet", 1)[1].split(
             "h_is_illegal_commodity", 1
         )[0]
-        repository = self.planet_repo.split("db_planets_capture", 1)[1].split(
-            "db_planets_lose_fighters", 1
-        )[0]
-        schema_c = (ROOT / "src/schemas.c").read_text(encoding="utf-8")
-        capture_schema = schema_c.split("schema_combat_attack_planet (void)", 1)[1].split(
-            "schema_bank_balance", 1
-        )[0]
-        self.assertIn('"enslave_colonists"', capture_schema)
-        self.assertIn("db_alignment_band_for_value", handler)
-        self.assertIn("is_evil && strcmp (population_type, \"COLONIST\")", handler)
-        self.assertIn("liberate_slaves", handler)
-        self.assertIn("db_tx_rollback", handler)
-        self.assertIn("expected_population_type", repository)
-        self.assertIn("expected_owner_id", repository)
-        self.assertIn("population_type=CASE", repository)
-        self.assertIn("slave_unrest_stopped=CASE", repository)
+        self.assertIn('"captured", json_false ()', attack)
+        self.assertIn('"ownership_changed", json_false ()', attack)
+        self.assertIn('"player.attack_planet.v1"', attack)
+        self.assertNotIn('"player.capture_planet.v1"', attack)
+        self.assertNotIn("population_type=CASE", attack)
+        self.assertNotIn("UPDATE planets SET owner_id", attack)
+        self.assertIn("db_planets_lose_fighters", attack)
 
     def test_planet_view_production_uses_scheduler_formula_and_slave_policy(self):
         view = self.planets.split("cmd_planet_view", 1)[1].split(
@@ -634,23 +645,25 @@ class PlanetaryServerContractTests(unittest.TestCase):
         for required in (
             "Planet owner bypasses its armed Quasar defense",
             "Authorized corporation member bypasses armed defense",
-            "Undefended outsider landing is refused without damage",
+            "Undefended outsider may land without changing ownership",
             "Quasar damage consumes shields before hull",
             "Planetary fighters engage outsider; access remains denied",
             "Lethal Quasar defense destroys attacking ship",
         ):
             self.assertIn(required, names)
 
-    def test_landing_suite_covers_fedspace_refusal_and_non_fedspace_combat(self):
+    def test_landing_suite_covers_non_earth_fedspace_claim_and_non_fedspace_combat(self):
         names = [test["name"] for test in self.landing_suite["tests"]]
-        self.assertIn("FedSpace refusal prevents planetary defense engagement", names)
+        self.assertIn("Non-Earth FedSpace planet can be landed on and claimed", names)
+        self.assertIn("Claim the landed non-Earth FedSpace planet", names)
         self.assertIn("Verify protected-sector attempt caused no damage or defense event", names)
         fixture = next(
             test for test in self.landing_suite["tests"]
             if test.get("name") == "Create owned and defended planets"
         )
         self.assertIn("977712,20,", fixture["data"]["sql"])
-        self.assertIn("protected_sector", self.planets)
+        self.assertIn("h_is_terra (planet_id, planet_sector)", self.planets)
+        self.assertNotIn("protected_sector", self.planets)
         self.assertIn("ERR_DB_NOT_FOUND", self.planets)
 
     def test_planet_market_sale_is_atomic_and_stock_decrement_is_guarded(self):
@@ -841,35 +854,36 @@ class PlanetaryServerContractTests(unittest.TestCase):
         self.assertIn("db_exec_rows_affected", reaper)
         self.assertIn("if (!db_tx_commit(db, &err))", reaper)
 
-    def test_planet_attack_and_capture_events_commit_with_combat_state(self):
+    def test_planet_attack_event_commits_with_defense_state_without_claim_event(self):
         attack = self.planets.split("cmd_combat_attack_planet", 1)[1].split(
-            "cmd_planet_", 1
+            "h_is_illegal_commodity", 1
         )[0]
         commit = attack.index("db_tx_commit")
-        for event_type in (
-            '"player.capture_planet.v1"',
-            '"player.attack_planet.v1"',
-        ):
-            event_at = attack.index(event_type)
-            self.assertLess(event_at, commit)
-            call_start = attack.rfind("db_log_engine_event", 0, event_at)
-            call_end = attack.index(";", event_at)
-            self.assertIn(", db)", attack[call_start:call_end])
-        self.assertIn("Could not persist planet capture event", attack)
-        self.assertIn("Could not persist planet combat event", attack)
+        event_at = attack.index('"player.attack_planet.v1"')
+        self.assertLess(event_at, commit)
+        call_start = attack.rfind("db_log_engine_event", 0, event_at)
+        call_end = attack.index(";", event_at)
+        self.assertIn(", db)", attack[call_start:call_end])
+        self.assertNotIn('"player.capture_planet.v1"', attack)
+        self.assertIn("db_planets_lose_fighters", attack)
 
-    def test_capture_rejects_stale_planetary_defence_count(self):
-        capture = self.planet_repo.split("int db_planets_capture(", 1)[1].split(
-            "int db_planets_lose_fighters", 1
+    def test_claim_updates_owner_metadata_and_is_event_atomic(self):
+        claim = self.planets.split("h_planet_claim (", 1)[1].split(
+            "int\ncmd_planet_claim", 1
         )[0]
-        self.assertIn("expected_fighters", capture)
-        self.assertIn("COALESCE(fighters,0)={9}", capture)
-        self.assertIn("db_bind_i32(expected_fighters)", capture)
-        attack = self.planets.split("cmd_combat_attack_planet", 1)[1].split(
-            "cmd_planet_", 1
-        )[0]
-        self.assertIn("population_owner_type, p_fighters", attack)
-        self.assertIn("Planet state changed during invasion", attack)
+        commit = claim.index("db_tx_commit")
+        update_at = claim.index("UPDATE planets SET owner_id={1},owner_type={2}")
+        event_at = claim.index('"planet.claimed.v1"')
+        citadel_owner_at = claim.index("UPDATE citadels SET owner_id={1} WHERE planet_id={2}")
+        self.assertLess(update_at, event_at)
+        self.assertLess(citadel_owner_at, commit)
+        self.assertLess(event_at, commit)
+        self.assertIn("FOR UPDATE OF p,pl,s", claim)
+        self.assertIn("assets_preserved", claim)
+        self.assertNotIn("population=", claim)
+        self.assertNotIn("fighters=", claim)
+        self.assertNotIn("treasury=", claim)
+
 
 
 if __name__ == "__main__":

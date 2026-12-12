@@ -81,9 +81,9 @@ func _run() -> void:
 		"boolean port price was projected as an indicative credit value")
 	_check(view._authoritative_price({"price": "40"}) == null,
 		"string port price was projected as an indicative credit value")
-	_check(view._authoritative_price_label({"buy_price": 45, "sell_price": 38}) == "BUY 45 · SELL 38",
-		"port row displayed one directional price for both trade actions")
-	_check(view._authoritative_price_label({"buy_price": 45}) == "BUY 45 · SELL —",
+	_check(view._authoritative_price_label({"buy_price": 45, "sell_price": 38}) == "YOU SELL 38 · YOU BUY 45",
+		"port row did not explain which side buys each commodity")
+	_check(view._authoritative_price_label({"buy_price": 45}) == "YOU SELL — · YOU BUY 45",
 		"port row did not preserve an undisclosed sell price")
 	view._choose_trade("buy", "ORE", {"code": "ORE", "quantity": 8, "max_quantity": 30})
 	# A port refresh supersedes an open quantity dialog; the old row must not

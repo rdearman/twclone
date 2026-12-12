@@ -185,55 +185,6 @@ int db_planets_update_ship_fighters(db_t *db, int ship_id, int loss) {
     return -1;
 }
 
-int db_planets_capture(db_t *db, int planet_id, int new_owner,
-                       const char *new_type, bool enslave_colonists,
-                       bool liberate_slaves,
-                       const char *expected_population_type,
-                       int expected_owner_id,
-                       const char *expected_owner_type,
-                       int expected_fighters) {
-    if (!db || planet_id <= 0 || new_owner <= 0 || !new_type
-        || !expected_population_type || expected_owner_id < 0
-        || !expected_owner_type || expected_fighters < 0)
-        return ERR_INVALID_ARG;
-    db_error_t err = {0};
-    int64_t rows = 0;
-    const char *query =
-      "UPDATE planets SET fighters=0, owner_id={1}, owner_type={2}, "
-      "population_type=CASE "
-      "WHEN population_type='SLAVE' AND {3}=TRUE THEN 'COLONIST' "
-      "WHEN population_type='COLONIST' AND {4}=TRUE THEN 'SLAVE' "
-      "ELSE population_type END, "
-      "slave_unrest_stopped=CASE WHEN (population_type='SLAVE' AND {3}=TRUE) "
-      "OR (population_type='COLONIST' AND {4}=TRUE) THEN FALSE "
-      "ELSE slave_unrest_stopped END, "
-      "slave_unrest_next_at=CASE WHEN (population_type='SLAVE' AND {3}=TRUE) "
-      "OR (population_type='COLONIST' AND {4}=TRUE) THEN NULL "
-      "ELSE slave_unrest_next_at END, "
-      "slave_unrest_stoppage_until=CASE WHEN (population_type='SLAVE' AND {3}=TRUE) "
-      "OR (population_type='COLONIST' AND {4}=TRUE) THEN NULL "
-      "ELSE slave_unrest_stoppage_until END, "
-      "slave_unrest_last_event_at=CASE WHEN (population_type='SLAVE' AND {3}=TRUE) "
-      "OR (population_type='COLONIST' AND {4}=TRUE) THEN NULL "
-      "ELSE slave_unrest_last_event_at END "
-      "WHERE planet_id={5} AND population_type={6} "
-      "AND COALESCE(owner_id,0)={7} AND COALESCE(owner_type,'')={8} "
-      "AND COALESCE(fighters,0)={9};";
-    char sql[1536];
-    if (sql_build(db, query, sql, sizeof(sql)) != 0
-        || !db_exec_rows_affected(db, sql,
-          (db_bind_t[]){db_bind_i32(new_owner), db_bind_text(new_type),
-                        db_bind_bool(liberate_slaves),
-                        db_bind_bool(enslave_colonists), db_bind_i32(planet_id),
-                        db_bind_text(expected_population_type),
-                        db_bind_i32(expected_owner_id),
-                        db_bind_text(expected_owner_type),
-                        db_bind_i32(expected_fighters)},
-          9, &rows, &err))
-        return err.code ? err.code : ERR_DB_QUERY_FAILED;
-    return rows == 1 ? 0 : ERR_DB_NOT_FOUND;
-}
-
 int db_planets_lose_fighters(db_t *db, int planet_id, int loss) {
     if (!db || planet_id <= 0 || loss < 0) return -1;
     db_error_t err;

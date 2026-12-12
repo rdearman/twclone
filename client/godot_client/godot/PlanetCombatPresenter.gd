@@ -73,12 +73,11 @@ static func attack_result(data: Dictionary) -> String:
 	# fields visibly unavailable instead of stringifying a schema mismatch into
 	# a gameplay claim.
 	var planet_id := _reported_positive_int(data.get("planet_id"))
-	var captured := _reported_bool(data.get("captured"))
+	var defenses_defeated := _reported_bool(data.get("defenses_defeated"))
 	var attacker_remaining := _reported_nonnegative_int(data.get("attacker_remaining_fighters"))
 	var defender_remaining := _reported_nonnegative_int(data.get("defender_remaining_fighters"))
-	var enslaved := _reported_bool(data.get("enslaved_colonists"))
-	return "Planet %s · captured: %s · colonists enslaved: %s · your fighters remaining: %s · planet fighters remaining: %s" % [
-		planet_id, captured, enslaved, attacker_remaining, defender_remaining,
+	return "Planet %s defenses defeated: %s · ownership unchanged · your fighters remaining: %s · planet fighters remaining: %s · land, then explicitly claim the planet." % [
+		planet_id, defenses_defeated, attacker_remaining, defender_remaining,
 	]
 
 static func _reported_positive_int(value: Variant) -> String:

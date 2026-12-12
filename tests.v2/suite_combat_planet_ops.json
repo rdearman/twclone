@@ -74,11 +74,19 @@
       "expect": { "status": "error", "error_code": 401 }
     },
     {
-      "name": "Positive: Planet Transfer Ownership",
+      "name": "Negative: Planet transfer cannot gift ownership to another player",
       "command": "planet.transfer_ownership",
       "data": { "planet_id": "@target_planet_id", "target_id": "@planet_heir_player_id", "target_type": "player" },
       "user": "planet_lord",
-      "expect": { "status": "ok" }
+      "expect": { "status": "error", "error_code": 402 }
+    },
+    {
+      "name": "Rejected ownership gift preserves current owner",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": { "sql": "SELECT owner_id=@{planet_lord_player_id} AND owner_type='player' FROM planets WHERE planet_id=@{target_planet_id};" },
+      "expect": { "status": "ok" },
+      "asserts": [{ "path": "data.rows.0.0", "op": "==", "value": "t" }]
     },
     {
       "name": "Negative: Planet Transfer Missing Auth",

@@ -10,21 +10,19 @@ Attack another ship.
 
 ### `combat.attack_planet`
 Attack a planet in the current sector.
-**Args**: `{ "planet_id": 123, "enslave_colonists": false }`. The Boolean
-choice is required when an evil-aligned attacker targets a colonist population;
-the server rejects `true` for other alignments or population types. Omit it for
-other attacks.
+**Args**: `{ "planet_id": 123 }`. Legacy `enslave_colonists` values are ignored
+for compatibility and have no gameplay effect.
 **Response**: `combat.attack_planet` returns `planet_id`,
-`attacker_remaining_fighters`, `defender_remaining_fighters`, `captured`, and
-`enslaved_colonists`.
+`attacker_remaining_fighters`, `defender_remaining_fighters`,
+`defenses_defeated`, `captured: false`, and `ownership_changed: false`.
+Combat only settles defense damage and fighter losses. Winning combat does not
+transfer ownership or alter population, assets, production or configuration.
+The attacker must land and then issue `planet.claim` explicitly.
 Successful attacks are recorded as `player.attack_planet.v1` with `planet_id`,
-`result`, `ship_loss`, and `planet_loss`; captures are recorded as
-`player.capture_planet.v1` with `planet_id` and `previous_owner`.
-Both events are persisted in the same transaction as fighter losses, ownership,
-and population conversion; event-write failure aborts the combat settlement.
-A capture also compares the observed owner, population type and planetary
-fighter count at settlement; concurrent changes abort rather than bypassing
-reinforced defenses or overwriting a newer capture.
+`result`, `ship_loss`, and `planet_loss`. `player.capture_planet.v1` is no
+longer emitted. The combat event and fighter
+losses settle atomically. Planet ownership is changed only by the separate
+landed `planet.claim` transaction described in Protocol 24.
 
 ### `combat.attack.port`
 Attack a port.
@@ -125,7 +123,7 @@ contract.
 
 ### Ship destruction and respawn
 
-An attack on Terra (planet 1 or a planet in sector 1) is refused after the
+An attack on Earth (planet identity 1, wherever located) is refused after the
 attacker's active hull is settled through the universal destruction path. The
 attacker is assigned an escape pod. This enforcement does not seize unrelated
 ships, credits, bank balances, planets or corporate assets; ordinary losses
@@ -148,20 +146,16 @@ twice for one destruction. Policies are applied in policy-ID order if several
 cover a hull. Insurer insolvency does not delay a qualifying payout. Selling an
 insured ship ends that ship's policy without refund.
 
-### Planet capture and population
+### Planet defenses and ownership
 
-A planet may be captured only after its defences are defeated and the existing
-invasion succeeds. Capture transfers planet ownership while the planet's
-resources and treasury remain with the planet; it does not transfer the
-previous owner's personal bank balance or unrelated corporate funds. Preserve
-other planet assets unless an explicit combat rule destroys them.
-
-Population conversion is part of the same capture transaction. An evil captor
-must explicitly choose whether to enslave a colonist population. A good
-captor automatically liberates a slave population. Neutral captors retain an
-existing slave population; evil captors may also retain it. A good captor's
-liberation converts the full population to colonists. Capture does not itself
-permit partial population conversion. Do not invent corporate-capture rules.
+`combat.attack_planet` only resolves planetary defenses and combat losses.
+Winning combat does not capture or transfer ownership and never converts or
+reassigns population. The explicit `planet.claim` operation is available only
+after a legal landing. It transfers the existing planet and every surviving
+asset, population allocation and operational setting atomically; see Protocol
+24. Landing alone also never changes ownership. Earth (planet identity 1) is
+unclaimable wherever it is located. Sector 1 by itself does not make another
+planet unclaimable; Federation enforcement remains a separate rule.
 
 ### Major Space Lanes (MSL Sectors > 10)
 - **Deployment**: Fighters, mines, and beacons may be deployed normally

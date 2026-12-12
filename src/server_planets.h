@@ -22,6 +22,7 @@ int cmd_planet_rename (client_ctx_t * ctx, json_t * root);
 int cmd_planet_land (client_ctx_t * ctx, json_t * root);
 int cmd_planet_launch (client_ctx_t * ctx, json_t * root);
 int cmd_planet_transfer_ownership (client_ctx_t * ctx, json_t * root);
+int cmd_planet_claim (client_ctx_t * ctx, json_t * root);
 int cmd_planet_harvest (client_ctx_t * ctx, json_t * root);
 int cmd_planet_deposit (client_ctx_t * ctx, json_t * root);
 int cmd_planet_withdraw (client_ctx_t * ctx, json_t * root);

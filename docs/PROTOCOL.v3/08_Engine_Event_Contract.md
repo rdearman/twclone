@@ -21,7 +21,8 @@ Server inserts these when player actions occur. Engine consumes them.
 *   **`player.corp_join.v1`** (planned; not currently emitted):
     `{ player_id, corp_id }`
 *   **`player.planet_transfer.v1`**: `{ player_id, planet_id, cargo_id, quantity, type }`
-*   **`player.planet_attack.v1`**: `{ player_id, planet_id, damage_dealt, capture_attempt }`
+*   **`player.attack_planet.v1`**: `{ planet_id, result, ship_loss, planet_loss }` — records defense combat only. A successful attack never changes planet ownership; the command response includes `captured: false` and `ownership_changed: false`.
+*   **`planet.claimed.v1`**: `{ planet_id, previous_owner_id, previous_owner_type, new_owner_id, new_owner_type, assets_preserved }` — emitted atomically with the explicit landed claim. Claiming changes only ownership metadata; the existing planet record and all surviving assets, population, allocations, production configuration, defenses, citadel and treasury remain with the planet and pass to its new owner. No event is emitted for a repeated idempotent claim by the same owner.
 *   **`player.port_strike.v1`**: `{ player_id, port_id, damage_dealt }`
 *   **`player.illegal_act.v1`**: `{ player_id, sector_id, type, target_id }`
 *   **`npc.destroy.v1`**: `{ npc_id, destroyed_by, sector_id }`

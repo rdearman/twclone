@@ -188,11 +188,11 @@ class Issue490ScenarioContractTests(unittest.TestCase):
         not_covered = {case["id"] for case in matrix["cases"] if case["acceptance_status"] == "not-covered"}
         self.assertEqual(
             covered,
-            {"unauthorized", "defended refusal", "valid landing"},
+            {"defended refusal", "foreign undefended landing", "valid landing"},
         )
         self.assertEqual(
             not_covered,
-            {"malformed", "remote", "retry", "restart readback"},
+            {"unauthorized", "malformed", "remote", "retry", "restart readback"},
         )
         for case in matrix["cases"]:
             if case["acceptance_status"] == "covered":

@@ -20,6 +20,12 @@ static func notification_for(event: Dictionary) -> String:
 	var data = event.get("data", {})
 	if event_type.is_empty() or not data is Dictionary:
 		return ""
+	if event_type == "planet.claimed.v1":
+		var planet_id: Variant = data.get("planet_id", null)
+		var owner_type := str(data.get("new_owner_type", ""))
+		if planet_id is int and planet_id > 0 and owner_type in ["player", "corp", "corporation"]:
+			return "Planet claimed · planet %d · ownership transferred to %s" % [planet_id, "corporation" if owner_type in ["corp", "corporation"] else "player"]
+		return ""
 	if event_type == "combat.photon_ship_disabled.v1":
 		var ship_id: Variant = data.get("ship_id", null)
 		var disabled_until: Variant = data.get("disabled_until", null)
@@ -46,8 +52,6 @@ static func notification_for(event: Dictionary) -> String:
 		return _port_strike(data)
 	if category == "combat" and event_type == "player.attack_planet.v1":
 		return _planet_attack(data)
-	if category == "combat" and event_type == "player.capture_planet.v1":
-		return _planet_capture(data)
 	if category == "combat" and event_type in ["combat.hit.fighters", "combat.hit.quasar", "combat.hit.environment", "combat.limpet.attached", "combat.planet_landing_defense.v1"]:
 		return _defense_hit(event_type, data)
 	if category == "chat":
@@ -74,16 +78,6 @@ static func _planet_attack(data: Dictionary) -> String:
 	var planet_loss: Variant = data.get("planet_loss", null)
 	if planet_loss is int and planet_loss >= 0:
 		summary += " · planet fighters lost: %d" % planet_loss
-	return "Combat · " + summary
-
-static func _planet_capture(data: Dictionary) -> String:
-	var summary := "Planet captured"
-	var planet_id: Variant = data.get("planet_id", null)
-	if typeof(planet_id) == TYPE_INT and int(planet_id) > 0:
-		summary += " · planet %d" % int(planet_id)
-	var previous_owner: Variant = data.get("previous_owner", null)
-	if typeof(previous_owner) == TYPE_INT and int(previous_owner) > 0:
-		summary += " · previous owner %d" % int(previous_owner)
 	return "Combat · " + summary
 
 static func _port_strike(data: Dictionary) -> String:

@@ -1,5 +1,6 @@
 """Regression coverage for the user-facing planetary management flows."""
 import client
+from pathlib import Path
 import pytest
 from uuid import UUID
 
@@ -645,6 +646,69 @@ def _planet(**overrides):
     }
     data.update(overrides)
     return {"status": "ok", "type": "planet.info", "data": data}
+
+
+@pytest.mark.parametrize(
+    ("choice", "expected_owner_type", "expected_owner_id"),
+    [("p", "player", 8), ("c", "corp", 3)],
+)
+def test_explicit_landed_claim_confirms_assets_and_refreshes_planet(
+    ctx_factory, fake_conn, monkeypatch, capsys,
+    choice, expected_owner_type, expected_owner_id,
+):
+    ctx = ctx_factory()
+    ctx.state.update(on_planet=True, current_planet_id=77, player_id=8, corp_id=3)
+    fake_conn.queue("planet.claim", {
+        "status": "ok", "type": "planet.claimed_v1", "data": {
+            "planet_id": 77, "owner_id": expected_owner_id,
+            "owner_type": expected_owner_type, "assets_preserved": True,
+            "already_owner": False,
+        },
+    })
+    fake_conn.queue("planet.info", _planet(owner_id=expected_owner_id,
+                                             owner_type=expected_owner_type))
+    answers = iter([choice, "y"])
+    monkeypatch.setattr("builtins.input", lambda *_: next(answers))
+
+    client.planet_claim_flow(ctx)
+
+    assert fake_conn.calls == [
+        {"command": "planet.claim", "data": {"planet_id": 77, "owner_type":
+         ("corporation" if choice == "c" else "player")}},
+        {"command": "planet.info", "data": {"planet_id": 77}},
+    ]
+    output = capsys.readouterr().out
+    assert "claimed by" in output
+    assert "surviving treasury, stock, population, infrastructure and defences remain" in output
+
+
+def test_claim_surface_option_is_hidden_on_earth_and_requires_landing():
+    menus_path = Path(client.__file__).with_name("menus.json")
+    menus = client.load_menus(str(menus_path))
+    option = next(option for option in menus["SURFACE"]["options"]
+                  if option.get("action", {}).get("pycall") == "planet_claim_flow")
+    assert not client.option_visible(option, {"on_planet": True, "is_earth_planet": True})
+    assert client.option_visible(option, {"on_planet": True, "is_earth_planet": False})
+    assert not client.option_visible(option, {"on_planet": False, "is_earth_planet": False})
+
+
+@pytest.mark.parametrize("planet_id", [None, 1])
+def test_claim_flow_rejects_unlanded_or_earth_without_rpc(
+    ctx_factory, fake_conn, monkeypatch, capsys, planet_id,
+):
+    ctx = ctx_factory()
+    ctx.state.update(on_planet=planet_id is not None,
+                     current_planet_id=planet_id, player_id=8)
+    monkeypatch.setattr("builtins.input", lambda *_: pytest.fail("claim input must not be requested"))
+
+    client.planet_claim_flow(ctx)
+
+    assert fake_conn.calls == []
+    output = capsys.readouterr().out
+    if planet_id == 1:
+        assert "cannot be claimed" in output
+    else:
+        assert "land successfully" in output
 
 
 def _confirmed_landing(ctx, planet_id=77):

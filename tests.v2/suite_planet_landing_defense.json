@@ -2,7 +2,7 @@
   "name": "Planet Landing Defense Regression",
   "version": "3.0.0",
   "protocol_category": "24_Planets_Outposts_Stations",
-  "description": "Owner and corporation exemptions, denied landing, and existing Quasar and planetary-fighter defense resolution.",
+  "description": "Owner and corporation exemptions, accessible undefended landing, and Quasar and planetary-fighter defense resolution.",
   "tests": [
     {
       "name": "Create owner",
@@ -51,11 +51,36 @@
       }
     },
     {
+      "name": "Select an isolated sector for undefended landing and launch",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT s.sector_id FROM sectors s WHERE s.sector_id>10 AND NOT EXISTS(SELECT 1 FROM planets p WHERE p.sector_id=s.sector_id) AND NOT EXISTS(SELECT 1 FROM ports p WHERE p.sector_id=s.sector_id AND p.is_active=TRUE) AND NOT EXISTS(SELECT 1 FROM sector_assets a WHERE a.sector_id=s.sector_id) AND NOT EXISTS(SELECT 1 FROM sector_hazards h WHERE h.sector_id=s.sector_id) ORDER BY s.sector_id LIMIT 1;"
+      },
+      "expect": {
+        "status": "ok"
+      },
+      "save": {
+        "landing_undefended_sector_id": "data.rows.0.0"
+      }
+    },
+    {
       "name": "Create owned and defended planets",
       "command": "sys.raw_sql_exec",
       "user": "admin",
       "data": {
         "sql": "INSERT INTO planets (planet_id, sector_id, name, owner_id, owner_type, class, type, created_by, fighters) VALUES (977710,20,'Landing Owner QA',@{landing_planet_owner_player_id},'player','M',1,@{admin_player_id},0),(977711,20,'Landing Corp QA',97770,'corporation','M',1,@{admin_player_id},0),(977712,20,'Landing Quasar QA',@{landing_planet_owner_player_id},'player','M',1,@{admin_player_id},10),(977713,20,'Landing Destroyer QA',@{landing_planet_owner_player_id},'player','M',1,@{admin_player_id},10),(977714,20,'Landing Fighter QA',@{landing_planet_owner_player_id},'player','M',1,@{admin_player_id},20),(977715,20,'Landing Shield QA',@{landing_planet_owner_player_id},'player','M',1,@{admin_player_id},0),(977717,20,'Landing Undefended QA',@{landing_planet_owner_player_id},'player','M',1,@{admin_player_id},0) ON CONFLICT (planet_id) DO UPDATE SET sector_id=EXCLUDED.sector_id, owner_id=EXCLUDED.owner_id, owner_type=EXCLUDED.owner_type, fighters=EXCLUDED.fighters;"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Place undefended planet in the isolated sector",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "UPDATE planets SET sector_id=@{landing_undefended_sector_id} WHERE planet_id=977717;"
       },
       "expect": {
         "status": "ok"
@@ -304,7 +329,7 @@
       "command": "sys.raw_sql_exec",
       "user": "admin",
       "data": {
-        "sql": "UPDATE players SET sector_id=20 WHERE player_id=@{landing_planet_outsider_player_id};"
+        "sql": "UPDATE players SET sector_id=@{landing_undefended_sector_id} WHERE player_id=@{landing_planet_outsider_player_id};"
       },
       "expect": {
         "status": "ok"
@@ -315,30 +340,30 @@
       "command": "sys.raw_sql_exec",
       "user": "admin",
       "data": {
-        "sql": "UPDATE ships SET sector_id=20, onplanet=FALSE, hull=100, shields=0, fighters=0 WHERE ship_id=(SELECT ship_id FROM players WHERE player_id=@{landing_planet_outsider_player_id});"
+        "sql": "UPDATE ships SET sector_id=@{landing_undefended_sector_id}, onplanet=FALSE, hull=100, shields=0, fighters=0 WHERE ship_id=(SELECT ship_id FROM players WHERE player_id=@{landing_planet_outsider_player_id});"
       },
       "expect": {
         "status": "ok"
       }
     },
     {
-      "name": "Undefended outsider landing is refused without damage",
+      "name": "Undefended outsider may land without changing ownership",
       "command": "planet.land",
       "user": "landing_planet_outsider",
       "data": {
         "planet_id": 977717
       },
       "expect": {
-        "status": "error",
-        "error_code": 402
+        "status": "ok",
+        "type": "planet.land.success"
       }
     },
     {
-      "name": "Verify undefended ship unchanged and not landed",
+      "name": "Verify foreign ship landed without changing ownership",
       "command": "sys.raw_sql_exec",
       "user": "admin",
       "data": {
-        "sql": "SELECT hull=100 AND onplanet=FALSE FROM ships WHERE ship_id=(SELECT ship_id FROM players WHERE player_id=@{landing_planet_outsider_player_id});"
+        "sql": "SELECT s.hull=100 AND s.onplanet=TRUE AND s.sector_id=@{landing_undefended_sector_id} AND pl.sector_id=@{landing_undefended_sector_id} AND p.owner_id=@{landing_planet_owner_player_id} AND p.owner_type='player' FROM ships s JOIN players pl ON pl.ship_id=s.ship_id JOIN planets p ON p.planet_id=977717 WHERE pl.player_id=@{landing_planet_outsider_player_id};"
       },
       "expect": {
         "status": "ok"
@@ -350,6 +375,55 @@
           "value": "t"
         }
       ]
+    },
+    {
+      "name": "Outsider launches before independent defense scenarios",
+      "command": "planet.launch",
+      "user": "landing_planet_outsider",
+      "expect": {
+        "status": "ok",
+        "type": "planet.launch.success"
+      }
+    },
+    {
+      "name": "Verify isolated-sector launch preserves the ship baseline",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT hull=100 AND onplanet=FALSE AND sector_id=@{landing_undefended_sector_id} FROM ships WHERE ship_id=(SELECT ship_id FROM players WHERE player_id=@{landing_planet_outsider_player_id});"
+      },
+      "expect": {
+        "status": "ok"
+      },
+      "asserts": [
+        {
+          "path": "data.rows.0.0",
+          "op": "==",
+          "value": "t"
+        }
+      ]
+    },
+    {
+      "name": "Position outsider at the explicit Quasar fixture",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "UPDATE players SET sector_id=20 WHERE player_id=@{landing_planet_outsider_player_id};"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Position outsider ship at the explicit Quasar fixture",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "UPDATE ships SET sector_id=20,onplanet=FALSE,hull=100,shields=0,fighters=0 WHERE ship_id=(SELECT ship_id FROM players WHERE player_id=@{landing_planet_outsider_player_id});"
+      },
+      "expect": {
+        "status": "ok"
+      }
     },
     {
       "name": "Defended outsider landing is refused after Quasar damage",
@@ -390,7 +464,7 @@
       "command": "sys.raw_sql_exec",
       "user": "admin",
       "data": {
-        "sql": "SELECT s.hull=70 AND s.onplanet=FALSE AND s.destroyed=FALSE AND EXISTS (SELECT 1 FROM engine_events WHERE type='combat.hit.quasar' AND actor_player_id=@{landing_planet_outsider_player_id}) FROM ships s WHERE s.ship_id=(SELECT ship_id FROM players WHERE player_id=@{landing_planet_outsider_player_id});"
+        "sql": "SELECT s.hull,s.onplanet,s.destroyed,EXISTS (SELECT 1 FROM engine_events WHERE type='combat.hit.quasar' AND actor_player_id=@{landing_planet_outsider_player_id}) FROM ships s WHERE s.ship_id=(SELECT ship_id FROM players WHERE player_id=@{landing_planet_outsider_player_id});"
       },
       "expect": {
         "status": "ok"
@@ -399,7 +473,26 @@
         {
           "path": "data.rows.0.0",
           "op": "==",
-          "value": "t"
+          "value": 70,
+          "msg": "The Quasar damage event must settle against the exact persisted hull."
+        },
+        {
+          "path": "data.rows.0.1",
+          "op": "==",
+          "value": "f",
+          "msg": "A refused landing must leave the ship in space."
+        },
+        {
+          "path": "data.rows.0.2",
+          "op": "==",
+          "value": "f",
+          "msg": "The nonlethal Quasar hit must not destroy the ship."
+        },
+        {
+          "path": "data.rows.0.3",
+          "op": "==",
+          "value": "t",
+          "msg": "The Quasar damage event must be durable."
         }
       ]
     },
@@ -700,22 +793,22 @@
       ]
     },
     {
-      "name": "Create armed FedSpace planet",
+      "name": "Create eligible non-Earth FedSpace planet",
       "command": "sys.raw_sql_exec",
       "user": "admin",
       "data": {
-        "sql": "INSERT INTO planets (planet_id, sector_id, name, owner_id, owner_type, class, type, created_by, fighters) VALUES (977716,1,'Landing FedSpace QA',@{landing_planet_owner_player_id},'player','M',1,@{admin_player_id},50) ON CONFLICT (planet_id) DO UPDATE SET sector_id=1, owner_id=EXCLUDED.owner_id, owner_type=EXCLUDED.owner_type, fighters=50;"
+        "sql": "INSERT INTO planets (planet_id, sector_id, name, owner_id, owner_type, class, type, created_by, fighters) VALUES (977716,1,'Landing FedSpace QA',@{landing_planet_owner_player_id},'player','M',1,@{admin_player_id},0) ON CONFLICT (planet_id) DO UPDATE SET sector_id=1, owner_id=EXCLUDED.owner_id, owner_type=EXCLUDED.owner_type, fighters=0;"
       },
       "expect": {
         "status": "ok"
       }
     },
     {
-      "name": "Configure armed FedSpace planet",
+      "name": "Remove stale FedSpace defense fixture",
       "command": "sys.raw_sql_exec",
       "user": "admin",
       "data": {
-        "sql": "INSERT INTO citadels (planet_id, level, qCannonAtmosphere, militaryReactionLevel, planetaryShields, owner_id) VALUES (977716,3,200,0,0,@{landing_planet_owner_player_id}) ON CONFLICT (planet_id) DO UPDATE SET level=3, qCannonAtmosphere=200, militaryReactionLevel=0, planetaryShields=0;"
+        "sql": "DELETE FROM citadels WHERE planet_id=977716;"
       },
       "expect": {
         "status": "ok"
@@ -744,15 +837,28 @@
       }
     },
     {
-      "name": "FedSpace refusal prevents planetary defense engagement",
+      "name": "Non-Earth FedSpace planet can be landed on and claimed",
       "command": "planet.land",
       "user": "landing_planet_safe_outsider",
       "data": {
         "planet_id": 977716
       },
       "expect": {
-        "status": "error",
-        "error_code": 402
+        "status": "ok",
+        "type": "planet.land.success"
+      }
+    },
+    {
+      "name": "Claim the landed non-Earth FedSpace planet",
+      "command": "planet.claim",
+      "user": "landing_planet_safe_outsider",
+      "data": {
+        "planet_id": 977716,
+        "owner_type": "player"
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.claimed_v1"
       }
     },
     {
@@ -760,7 +866,7 @@
       "command": "sys.raw_sql_exec",
       "user": "admin",
       "data": {
-        "sql": "SELECT s.hull=100 AND s.shields=0 AND s.fighters=10 AND s.onplanet=FALSE AND p.fighters=50 AND NOT EXISTS (SELECT 1 FROM engine_events WHERE type IN ('combat.hit.quasar','combat.planet_landing_defense.v1') AND actor_player_id=@{landing_planet_safe_outsider_player_id}) FROM ships s JOIN players pl ON pl.player_id=@{landing_planet_safe_outsider_player_id} JOIN planets p ON p.planet_id=977716 WHERE s.ship_id=pl.ship_id;"
+        "sql": "SELECT (s.hull=100 AND s.shields=0 AND s.fighters=10 AND s.onplanet=TRUE AND p.fighters=0 AND p.owner_id=@{landing_planet_safe_outsider_player_id} AND p.owner_type='player' AND NOT EXISTS (SELECT 1 FROM engine_events WHERE type IN ('combat.hit.quasar','combat.planet_landing_defense.v1') AND actor_player_id=@{landing_planet_safe_outsider_player_id}))::int FROM ships s JOIN players pl ON pl.player_id=@{landing_planet_safe_outsider_player_id} JOIN planets p ON p.planet_id=977716 WHERE s.ship_id=pl.ship_id;"
       },
       "expect": {
         "status": "ok"
@@ -769,7 +875,7 @@
         {
           "path": "data.rows.0.0",
           "op": "==",
-          "value": "t"
+          "value": 1
         }
       ]
     }

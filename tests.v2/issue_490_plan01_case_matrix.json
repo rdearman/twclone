@@ -20,10 +20,10 @@
     },
     {
       "id": "unauthorized",
-      "acceptance_status": "covered",
+      "acceptance_status": "not-covered",
       "required_command": "planet.land",
       "evidence": ["response", "state_before_after", "database_before_after", "events"],
-      "matching_test_names": ["Undefended outsider landing is refused without damage"]
+      "note": "An undefended foreign-owned planet is accessible. A current negative access fixture for a non-member landing on a defended planet is not separated from combat-defense settlement."
     },
     {
       "id": "defended refusal",
@@ -31,6 +31,16 @@
       "required_command": "planet.land",
       "evidence": ["response", "state_before_after", "database_before_after", "events"],
       "matching_test_names": ["Defended outsider landing is refused after Quasar damage"]
+    },
+    {
+      "id": "foreign undefended landing",
+      "acceptance_status": "covered",
+      "required_command": "planet.land",
+      "evidence": ["response", "state_before_after", "database_before_after", "events"],
+      "matching_test_names": [
+        "Undefended outsider may land without changing ownership",
+        "Verify foreign ship landed without changing ownership"
+      ]
     },
     {
       "id": "valid landing",

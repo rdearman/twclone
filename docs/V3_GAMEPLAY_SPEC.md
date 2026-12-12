@@ -11,20 +11,52 @@ V3 covers the approved original-game play loop and explicitly approved TWClone a
 
 # Approved gameplay decision register
 
-## Planet population, labour and capture
+## Planet population, labour and ownership
 
 | ID | Subsystem | Approved behaviour / configuration | Implementation references | Protocol references |
 | --- | --- | --- | --- | --- |
 | POP-01 | Population | A planet is `COLONIST`, `SLAVE`, or `UNPOPULATED`; never mixed. Preserve counts and allocations. Existing populated planets migrate as colonists; empty planets remain unpopulated. | Migrations `171_v3_planet_population_state.sql`, `123_v3_planet_population_state.sql`; `src/server_planets.c`; `src/db/repo/repo_planets.c` | `24_Planets_Outposts_Stations.md` |
-| POP-02 | Acquisition | Evil players may buy slaves or choose enslavement on successful conquest. Neutral may inherit but cannot buy/enslave. Good cannot retain slaves after qualifying capture. Never create remote planetary population without safe transport. | `src/server_ports.c`, `src/server_planets.c::cmd_planet_colonists_set`, `src/db/repo/repo_planets.c::repo_planets_deposit_slaves`, `cmd_combat_attack_planet` | `22_Trade_and_Port_Commands.md`, `23_Combat_and_Weapons.md`, `24_Planets_Outposts_Stations.md` |
+| POP-02 | Population acquisition | Slave purchases retain their existing alignment/port restrictions; population changes use explicit safe transport and approved conversion operations. Planet claims preserve all surviving population and allocations; combat never converts population. | `src/server_ports.c`, `src/server_planets.c::cmd_planet_colonists_set`, `src/db/repo/repo_planets.c::repo_planets_deposit_slaves` | `22_Trade_and_Port_Commands.md`, `24_Planets_Outposts_Stations.md` |
 | POP-03 | Slave productivity | Ore, organics and equipment output is `floor(normal_output * 50 / 100)`, once after normal authoritative calculation; no second morale penalty. | `src/slave_population.h::slave_population_effective_output`, `src/db/repo/repo_cron.c` | `24_Planets_Outposts_Stations.md` |
 | POP-04 | Morale | Slave morale is permanently low and cannot improve. No additional continuous output modifier. Preserve existing colonist rules; invent no dynamic colonist morale. | `src/server_planets.c` | `24_Planets_Outposts_Stations.md` |
 | POP-05 | Unrest | Daily recurrence every 24 game-hours; one production-cycle stoppage; loss of 1% of slave population per qualifying daily loss event, using integer-floor accounting. Deterministic, persisted, restart/idempotency-safe. Production-cycle rules remain +2 unrest with slave labour, −1 without, bounded 0–100, disruption chance `floor(unrest/10)%` capped at 10%. May not change ownership, destroy planets, liberate or convert population. Loss is allocated proportionally across assignment buckets by deterministic largest-remainder allocation. | Migrations `192_v3_approved_slave_unrest_rules.sql`, `171_v3_planet_population_state.sql`, `190_v3_slave_unrest_production_cycles.sql`; `src/server_config.c`, `src/server_sysop.c`, `src/db/repo/repo_cron.c`, `src/server_engine.c` | `24_Planets_Outposts_Stations.md`, `29_SysOp_Commands.md` |
 | POP-06 | Emancipation | Owner or authorized corporation management (Leader/Officer) converts all slaves to colonists atomically, preserving population and allocations; no turn/credit cost; no partial conversion. | `src/server_planets.c`, `src/db/repo/repo_planets.c`, Python and Godot landed-planet menus | `24_Planets_Outposts_Stations.md` |
-| POP-07 | Capture conversion | Capture requires defeated defenses and successful invasion. Evil explicitly chooses retain/enslave colonists; good automatically liberates slaves; neutral retains inherited slaves; evil may retain them. Planet resources/treasury remain with captured planet. No corporation-capture rule is inferred. | `src/server_planets.c::cmd_combat_attack_planet`, `src/db/repo/repo_planets.c::db_planets_capture` | `23_Combat_and_Weapons.md`, `24_Planets_Outposts_Stations.md` |
+| POP-07 | Claiming and asset transfer | Landing, combat and claiming are separate. Winning combat only removes defenses. After a permitted landing, an explicit claim may change ownership to the player or eligible corporation. The same planet and all surviving assets/population/allocations/configuration remain intact; no conversion, reset, redistribution or refund occurs. Earth (planet identity 1) is permanently unclaimable; sector 1 alone is not protected from claims. | `src/server_planets.c::cmd_planet_land`, `cmd_combat_attack_planet`, `cmd_planet_claim` | `23_Combat_and_Weapons.md`, `24_Planets_Outposts_Stations.md` |
 | HARV-01 | Harvest capacity | `planet.harvest` transfers accumulated ore/organics/equipment only to currently landed ship, capped to available holds; remainder stays on planet; zero turns; no generation; atomic. | `src/server_planets.c::cmd_planet_harvest`, `src/db/repo/repo_planets.c::repo_planets_harvest` | `24_Planets_Outposts_Stations.md` |
 | HARV-02 | Harvest permission | Use existing authoritative ownership/corporation permissions; no unrestricted withdrawal. | `src/db/repo/repo_planets.c::repo_planets_harvest`, `cmd_planet_withdraw` | `24_Planets_Outposts_Stations.md` |
 | HARV-03 | Exchange/harvest | Planet surplus may be sold directly to Exchange; sale immediately removes available planetary stock, so sold goods cannot later be harvested. | `src/server_planets.c`, `src/server_cron.c`, `src/db/repo/repo_market.c` | `22_Trade_and_Port_Commands.md`; Galactic Exchange contract |
+
+### Planet landing, combat and ownership
+
+These are three separate operations. Landing never changes ownership. Planetary
+combat settles defenses and losses only; winning a battle never claims a
+planet. After a successful landing, the player must explicitly issue
+`planet.claim`, choosing personal ownership or their eligible corporation.
+An undefended planet owned by another player or corporation may be landed on
+and claimed without combat. Defended planets require overcoming any defenses
+that prevent landing; destroyed or consumed defenses stay destroyed or
+consumed.
+
+A successful claim changes owner fields on the existing planet record. It
+transfers control of the complete surviving planet state to the new owner,
+including the entire treasury, all resources and commodity stocks, all
+colonists and allocations, infrastructure and production facilities, citadel
+and upgrades, surviving defenses, production settings, queues and operational
+state. The claim does not reset, recreate, copy, refund, redistribute or delete
+planet assets. The previous owner loses permissions derived from ownership;
+the new owner receives ordinary player/corporation permissions. Ownership and
+the claim event commit atomically. A repeat claim by the same owner is
+idempotent; stale concurrent claims cannot overwrite the current owner.
+The legacy `citadels.owner_id` personal-owner display field is synchronized in
+the same transaction (set to the new personal owner or cleared for a
+corporation, which that players-only foreign key cannot represent); citadel
+assets and operational fields remain unchanged.
+
+Earth is permanently unclaimable by its identity as planet 1, regardless of
+sector. Sector 1 alone does not prohibit a claim. Future Federation enforcement
+is separate from planet landing, combat and ownership rules. These are approved
+TWClone V3 project rules and are not, by themselves, claims about historical
+TradeWars behavior.
 
 ## Galactic Exchange and economy
 
@@ -77,7 +109,7 @@ V3 covers the approved original-game play loop and explicitly approved TWClone a
 | SHIP-03 | Sale effects | Cargo forfeited, equipment accompanies hull, insurance ends without refund, persistent used inventory, atomic credit/ownership/audit. | `src/db/repo/repo_stardock.c`, migrations 170/177 | `19_Ship_Commands.md` |
 | SHIP-04 | Active/last ship | Cannot sell last eligible ship. Selling active hull requires explicit eligible replacement; switch and sale atomic. | `src/server_ships.c`, `src/db/repo/repo_stardock.c` | `19_Ship_Commands.md` |
 | COMBAT-01 | Destruction | Every player ship destruction yields escape-pod respawn, independent of installed pod; no starter ship. Cargo/equipment lost; bank, planets and corporate assets persist; exactly one valid active ship; idempotent loss. Terra enforcement is not an exception and must not seize unrelated ships, credits, bank balances, planets or faction assets. | `src/db/repo/repo_ships.c::repo_ships_handle_destruction`, `src/server_ships.c::handle_ship_destruction`, player/NPC combat and engine callers, `cmd_combat_attack_planet` | `23_Combat_and_Weapons.md` |
-| COMBAT-02 | Capture | Defeated defenses plus successful invasion; planet resources and entire treasury stay with transferred planet; personal/corporate unrelated assets remain. | `src/server_combat.c`, `src/db/repo/repo_planets.c` | `23_Combat_and_Weapons.md` |
+| COMBAT-02 | Planet defense combat | Planetary combat resolves defenses and combat losses only. Victory does not change ownership, population, assets or production. After a permitted landing, an explicit `planet.claim` transfers the existing planet and all surviving assets atomically; Earth is unclaimable. | `src/server_planets.c::cmd_combat_attack_planet`, `cmd_planet_land`, `cmd_planet_claim` | `23_Combat_and_Weapons.md`, `24_Planets_Outposts_Stations.md` |
 | INS-01 | Insurance | Only ship hulls may be insured. Coverage is hull replacement only; qualifying destruction payout is guaranteed to the player's bank; no cargo/equipment cover, direct ship replacement or duplicate payout; voluntary sale terminates coverage without refund. | `src/schemas.c::schema_insurance_policies_buy`, `src/server_loop.c::cmd_insurance_policies_buy`, `src/db/repo/repo_ships.c::repo_ships_insurance_buy_policy`, `settle_destruction_insurance` | `26_Banking_and_Ledger.md`, `23_Combat_and_Weapons.md` |
 | INS-03 | Underinsured policy settlement | The policy's configured payout may be below hull replacement value; pay that configured amount, subject to the aggregate hull replacement cap. A separate global valuation setting is not required. | `src/db/repo/repo_ships.c::settle_destruction_insurance` | `26_Banking_and_Ledger.md` |
 | MOVE-03 | Interruption trigger policy | Interrupted transwarp is excluded from V3 acceptance unless a canonical trigger is subsequently established. No arbitrary random interruption. | `src/server_universe.c::cmd_move_transwarp` | `21_Sector_and_Movement_Commands.md` |

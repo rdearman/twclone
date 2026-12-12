@@ -17,31 +17,73 @@ boolean (`0` in space, `1` landed); the matching planet identity is
 refreshed ship ID matches `player.info.data.player.ship_id`. A stale last
 planet ID while `onplanet` is `0` does not authorize surface actions.
 
-The planet owner and authorized members of its owning corporation land without
-hostile-fire checks. An unauthorized attempt resolves active atmosphere Quasar
-fire and the existing planetary fighter/citadel combat rules before the access
-check is returned. Quasar damage consumes ship shields before hull, persists in
-the same transaction as `combat.hit.quasar`, and destroys the ship if hull
-reaches zero. Planetary fighters use the existing combat.attack_planet strength
-comparison and citadel gates; both fighter pools, citadel shields, and a
-`combat.planet_landing_defense.v1` event are persisted transactionally. The
-atmosphere cannon applies the existing military reaction multiplier used by
-sector Quasars. The
-unauthorized player does not gain access or land after an engagement. The error
-response includes `error.data.planet_id`, `error.data.landing_allowed`,
-`error.data.ship_remains_in_sector`, and `error.data.combat[]`. A surviving
-attacker remains in the sector; a destroyed ship has no active assignment.
-Unguarded planets retain the normal permission response, and an unowned planet
-retains its existing landing behavior. Terra (planet 1 in sector 1) is public
-Federation territory: ordinary and neutral players may land there to collect
-colonists, while evil-aligned players are refused by FedLaw. Landing on Terra
-never changes its owner and does not make it claimable.
+The owner and authorized members of its owning corporation land without
+hostile-fire checks. Other players may land on any planet when current landing
+rules allow it and its hostile defenses no longer prevent access. Landing on
+an unowned or enemy-owned undefended planet is allowed. When defenses engage,
+the server settles Quasar/fighter effects and refuses that landing attempt;
+after defenses have been overcome, the player may land on a subsequent attempt.
+Quasar damage consumes ship shields before hull and destroys the ship if hull
+reaches zero. Defense events and losses are persisted transactionally. A
+surviving attacker remains in the sector; a destroyed ship has no active
+assignment. Landing never changes planet ownership. Earth is the protected
+planet identity `planet_id: 1`, wherever it is located; ordinary/neutral access
+follows existing Earth landing rules and evil-aligned players remain refused.
+Sector 1 alone does not make another planet unclaimable.
 For Terra, `planet.colonists.set` accepts only `action: "pickup"`, and the
 ship must be landed on Terra. Drop-off, stock transfer, fighter transfer,
 worker assignment, citadel changes, renaming, market operations, and ownership
 operations are refused server-side. `planet.info` and
 `planet.colonists.get` remain read-only disclosures; launching remains available
-so a ship can leave after collecting colonists.
+so a ship can leave after collecting colonists. Earth cannot be claimed.
+
+### `planet.claim`
+Explicitly claim the planet on which the authenticated player's active ship is
+currently landed. Landing and combat never change ownership. This command
+changes only the existing planet's owner fields; it does not create or replace
+a planet. Every surviving asset and all state remain attached to that same
+planet and become controlled by its new owner:
+
+- the complete planetary treasury, including credits;
+- all commodity inventories and stored resources;
+- all surviving colonists, population type and allocations;
+- production facilities, upgrades, citadel and infrastructure;
+- surviving fighters, shields and other defensive assets; and
+- production settings, queues, remainders and operational state.
+
+Assets destroyed or consumed during combat remain destroyed or consumed. No
+asset is reset, deleted, redistributed, refunded or returned to the former
+owner. The former owner loses privileges derived solely from planet ownership;
+the new owner receives the normal player/corporation permissions.
+
+**Args**: `{ "planet_id": 123, "owner_type": "player" }` or
+`{ "planet_id": 123, "owner_type": "corporation" }`. A corporation claim
+requires the claimant to be a current eligible member. The server derives the
+owner ID from the authenticated player or their current corporation; clients
+cannot name another player or corporation.
+
+**Requirements**: The active ship must have `onplanet = 1`, the player's
+persisted `lastplanet` must match `planet_id`, and ship/planet sectors must
+match. Earth (`planet_id: 1`) is permanently unclaimable regardless of sector.
+Sector 1 is not inherently protected; a non-Earth planet there follows the same
+claim rules as elsewhere. Claims are transactionally serialized. A repeated
+claim by the same owner is idempotent; stale concurrent requests cannot
+overwrite a newer owner.
+
+**Response**: `type: "planet.claimed_v1"`; `data` includes
+`planet_id`, `owner_id`, `owner_type`, `previous_owner_id`,
+`previous_owner_type`, `assets_preserved: true`, and `already_owner`.
+The ownership update and `planet.claimed.v1` event commit atomically. If the
+transaction fails, neither ownership nor the claim event changes.
+The legacy `citadels.owner_id` personal-owner display field is synchronized in
+that same transaction: it records the claimant for personal ownership and is
+cleared for corporation ownership because its foreign key cannot represent a
+corporation. Citadel level, treasury, defenses, upgrades and construction state
+are preserved.
+
+`planet.transfer_ownership` is retained as a compatibility alias only for a
+landed claim to the authenticated player or that player's own corporation.
+Arbitrary gifting or assignment to another player/corporation is rejected.
 
 ### `planet.launch`
 Launch from a planet.
@@ -55,8 +97,8 @@ with terminal hazard data instead of this success response.
 
 ### `planet.info`
 Get detailed information about a planet after landing or when authorized as its
-player/corporation owner. Terra (planet 1 in sector 1) is a public exception and
-may be inspected by any authenticated player. Remote and unowned unlanded
+player/corporation owner. Earth (planet identity 1, regardless of sector) is a
+public exception and may be inspected by any authenticated player. Remote and unowned unlanded
 planet details are otherwise refused.
 **Args**: `{ "planet_id": 123 }`
 **Response** (existing planet fields are retained):
@@ -213,16 +255,13 @@ overview and authorized financial fields are distinct in the response schema.
 
 ### Approved population and labour policy
 
-`combat.attack_planet` uses the existing fighter comparison and invasion
-resolution. When that operation captures a planet, an evil-aligned attacker
-facing a `COLONIST` population must include `enslave_colonists: true` or
-`false`; true converts the entire population to slaves and false retains
-colonists. Other alignments cannot request enslavement. A good-aligned captor
-automatically converts an existing slave population to colonists; neutral and
-evil captors retain it. Ownership and any approved population conversion occur
-in the same transaction as combat settlement. Planetary resources and treasury
-remain attached to the planet. A stale population state aborts the whole
-settlement. See POP-02 and POP-07 in the canonical decision register.
+`combat.attack_planet` resolves planetary defenses only. A winning attack may
+remove the remaining planetary fighters and settle combat losses, but does not
+change ownership, population type, colonist allocations or any other planet
+state. After a permitted landing, the player must explicitly use
+`planet.claim`. A claim preserves all surviving population and allocations;
+combat does not enslave or liberate colonists. See POP-02 and POP-07 in the
+canonical decision register.
 
 
 A planet has exactly one population type: `COLONIST`, `SLAVE`, or
@@ -250,11 +289,8 @@ a second scheduler. Its SysOp settings default to the approved values
 `planet.slave_unrest_population_loss_percent=1`). See
 `29_SysOp_Commands.md` and `V3_GAMEPLAY_SPEC.md`.
 
-Evil-aligned players may purchase slaves or enslave colonists during a
-successful planetary conquest. Neutral players may inherit slaves through
-capture but may not purchase or enslave additional slaves. Good-aligned
-players automatically liberate all slaves when capturing a planet. Evil or
-neutral capture may preserve existing slaves. An authorized owner or
+Evil-aligned players may purchase slaves through the existing port rules.
+Planet claiming never changes population type or allocation. An authorized owner or
 corporation manager may explicitly emancipate the entire slave population;
 partial emancipation is unsupported and the conversion preserves counts and
 production allocations. Emancipation is atomic and costs no turns or credits.
@@ -306,12 +342,8 @@ authorized corporation member.
 planet owner or corporation Leader/Officer. It preserves count and allocations,
 has no turn or credit charge, and clears slave-only unrest state atomically.
 
-On a successful `combat.attack_planet` capture, an evil-aligned attacker facing
-colonists must send `enslave_colonists: true|false`; other alignments cannot
-enslave. Good captors automatically liberate a slave population. Neutral and
-evil captors otherwise retain existing slaves. Ownership, population conversion
-and combat fighter settlement share one transaction. A stale owner/population
-snapshot aborts capture.
+`combat.attack_planet` never claims a planet or changes population. Ownership
+changes only through `planet.claim` after successful landing.
 
 ### `planet.deposit` / `planet.withdraw`
 Transfer cargo/colonists between ship and planet.

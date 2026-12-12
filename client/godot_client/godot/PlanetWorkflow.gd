@@ -10,6 +10,8 @@ var _planet_id := 0
 var _sector_id := 0
 var _citadel_level := -1
 var _surface_identity_confirmed := false
+var _planet_unowned := false
+var _player_corp_id := 0
 var _busy := false
 var _pickup_limit := 0
 var _dropoff_limit := 0
@@ -32,6 +34,8 @@ var _stock_quantity: SpinBox
 var _stock_deposit: Button
 var _stock_withdraw: Button
 var _rename_button: Button
+var _claim_owner_choice: OptionButton
+var _claim_button: Button
 var _labor_status: Label
 var _labor_ore: SpinBox
 var _labor_organics: SpinBox
@@ -209,6 +213,7 @@ func open_planet(planet_id: Variant) -> void:
 	_planet_id = int(planet_id)
 	_apply_terra_surface_policy()
 	_surface_identity_confirmed = false
+	_planet_unowned = false
 	_sector_id = 0
 	_citadel_level = -1
 	visible = true
@@ -225,6 +230,17 @@ func refresh_details() -> void:
 
 func set_surface_actionable(actionable: bool) -> void:
 	_set_surface_identity_confirmed(actionable)
+
+func set_claim_context(corporation_id: Variant) -> void:
+	_player_corp_id = int(corporation_id) if typeof(corporation_id) == TYPE_INT and int(corporation_id) > 0 else 0
+	if not is_instance_valid(_claim_owner_choice):
+		return
+	_claim_owner_choice.clear()
+	_claim_owner_choice.add_item("Claim personally", 0)
+	_claim_owner_choice.set_item_metadata(0, "player")
+	if _player_corp_id > 0:
+		_claim_owner_choice.add_item("Claim for my corporation", 1)
+		_claim_owner_choice.set_item_metadata(1, "corporation")
 
 func _request_details() -> void:
 	if _planet_id <= 0:
@@ -255,6 +271,10 @@ func set_planet_info(data: Dictionary) -> void:
 		_development_status.text = "Planet development records are unavailable until the confirmed planet is refreshed."
 		return
 	_sector_id = int(reported_sector_id)
+	var owner_id: Variant = data.get("owner_id", null)
+	var owner_type: Variant = data.get("owner_type", null)
+	_planet_unowned = typeof(owner_id) == TYPE_INT and int(owner_id) == 0 \
+		and typeof(owner_type) == TYPE_STRING and str(owner_type).to_lower() in ["none", "unowned"]
 	_set_surface_identity_confirmed(true)
 	_apply_terra_surface_policy()
 	# Development actions must remain unavailable unless the server supplied a
@@ -380,15 +400,15 @@ func set_busy(busy: bool) -> void:
 	_labor_weapons.editable = not busy
 	_stock_commodity.disabled = busy
 	_fighter_quantity.editable = not busy
-	_fighter_to_planet.disabled = busy or not _surface_identity_confirmed or _planet_id <= 0
-	_fighter_to_ship.disabled = busy or not _surface_identity_confirmed or _planet_id <= 0
-	_rename_button.disabled = busy or not _surface_identity_confirmed or _planet_id <= 0
+	_fighter_to_planet.disabled = busy or not _surface_identity_confirmed or _planet_unowned or _planet_id <= 0
+	_fighter_to_ship.disabled = busy or not _surface_identity_confirmed or _planet_unowned or _planet_id <= 0
+	_rename_button.disabled = busy or not _surface_identity_confirmed or _planet_unowned or _planet_id <= 0
 	_update_transfer_buttons()
 	_update_development_controls()
 
 func _update_transfer_buttons() -> void:
-	_pickup.disabled = _busy or not _surface_identity_confirmed or _pickup_limit <= 0
-	_dropoff.disabled = _is_terra() or _busy or not _surface_identity_confirmed or _dropoff_limit <= 0
+	_pickup.disabled = _busy or not _surface_identity_confirmed or _planet_unowned or _pickup_limit <= 0
+	_dropoff.disabled = _is_terra() or _busy or not _surface_identity_confirmed or _planet_unowned or _dropoff_limit <= 0
 
 func _confirm_transfer(action: String) -> void:
 	if _planet_id <= 0 or not _surface_identity_confirmed or _busy or _quantity.value < 1:
@@ -414,6 +434,14 @@ func _launch_now() -> void:
 	if not _busy and _surface_identity_confirmed and _planet_id > 0:
 		command_requested.emit("planet.launch", {}, "Launch from planet", true)
 
+func _claim_selected_owner() -> void:
+	if _planet_id <= 0 or not _surface_identity_confirmed or _busy or _is_terra():
+		return
+	var owner_type: Variant = _claim_owner_choice.get_item_metadata(_claim_owner_choice.selected)
+	if typeof(owner_type) != TYPE_STRING or str(owner_type) not in ["player", "corporation"]:
+		return
+	command_requested.emit("planet.claim", {"planet_id": _planet_id, "owner_type": str(owner_type)}, "Claim planet", true)
+
 func _build_management_controls(column: VBoxContainer) -> void:
 	var management_start := column.get_child_count()
 	var separator := HSeparator.new()
@@ -429,6 +457,18 @@ func _build_management_controls(column: VBoxContainer) -> void:
 	var action_row := BoxContainer.new()
 	action_row.add_theme_constant_override("separation", 10)
 	column.add_child(action_row)
+	_claim_owner_choice = OptionButton.new()
+	_claim_owner_choice.custom_minimum_size.x = 230
+	_claim_owner_choice.add_item("Claim personally", 0)
+	_claim_owner_choice.set_item_metadata(0, "player")
+	_apply_button_style(_claim_owner_choice, false)
+	action_row.add_child(_claim_owner_choice)
+	_claim_button = Button.new()
+	_claim_button.text = "CLAIM THIS PLANET"
+	_claim_button.disabled = true
+	_apply_button_style(_claim_button, true)
+	_claim_button.pressed.connect(_claim_selected_owner)
+	action_row.add_child(_claim_button)
 	_citadel_button = Button.new()
 	_citadel_button.text = "BUILD CITADEL"
 	_citadel_button.disabled = true
@@ -544,7 +584,7 @@ func _build_management_controls(column: VBoxContainer) -> void:
 	_stock_withdraw.pressed.connect(_send_stock_transfer.bind("planet.withdraw"))
 	stock_row.add_child(_stock_withdraw)
 	var note := Label.new()
-	note.text = "Genesis planets are owned by their creator. There is no separate planet claim command."
+	note.text = "Landing never changes ownership. After landing, choose whether to claim this planet personally or for your corporation. All surviving planetary assets transfer with it. Earth cannot be claimed."
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	note.add_theme_color_override("font_color", Color(0.59, 0.68, 0.7))
 	column.add_child(note)
@@ -647,9 +687,15 @@ func _update_development_controls() -> void:
 		return
 	var at_maximum := _citadel_level >= 6
 	var has_state := _citadel_level >= 0
+	if is_instance_valid(_claim_button):
+		_claim_button.disabled = _busy or not _surface_identity_confirmed or _planet_id <= 0 or _is_terra()
+	if is_instance_valid(_claim_owner_choice):
+		_claim_owner_choice.disabled = _busy or not _surface_identity_confirmed or _planet_id <= 0 or _is_terra()
 	_citadel_button.text = "BUILD CITADEL" if _citadel_level <= 0 else "UPGRADE CITADEL · LEVEL %d" % (_citadel_level + 1)
-	_citadel_button.disabled = _busy or not _surface_identity_confirmed or not has_state or at_maximum
-	if at_maximum:
+	_citadel_button.disabled = _busy or not _surface_identity_confirmed or _planet_unowned or not has_state or at_maximum
+	if _planet_unowned:
+		_development_status.text = "This world is unowned. Claim it explicitly to control the planet and its existing assets."
+	elif at_maximum:
 		_development_status.text = "Citadel level 6 · maximum level reached."
 	elif has_state:
 		_development_status.text = "Citadel level %d. Construction consumes planet colonists, ore, organics, and equipment; the server checks the exact requirements." % _citadel_level
@@ -658,16 +704,16 @@ func _update_development_controls() -> void:
 	var credits_selected := str(_stock_commodity.get_item_metadata(_stock_commodity.selected)) == "CREDITS"
 	var stock_code := str(_stock_commodity.get_item_metadata(_stock_commodity.selected))
 	var treasury_locked := credits_selected and _citadel_level < 1
-	_stock_deposit.disabled = _busy or not _surface_identity_confirmed or treasury_locked or stock_code.is_empty()
-	_stock_withdraw.disabled = _busy or not _surface_identity_confirmed or treasury_locked or stock_code.is_empty()
+	_stock_deposit.disabled = _busy or not _surface_identity_confirmed or _planet_unowned or treasury_locked or stock_code.is_empty()
+	_stock_withdraw.disabled = _busy or not _surface_identity_confirmed or _planet_unowned or treasury_locked or stock_code.is_empty()
 	if treasury_locked:
 		_stock_deposit.tooltip_text = "A citadel is required for planet credits storage."
 		_stock_withdraw.tooltip_text = "A citadel is required for treasury withdrawals."
 	else:
 		_stock_deposit.tooltip_text = "The server validates ownership, cargo, and accepted commodities."
 		_stock_withdraw.tooltip_text = "The server validates planet stock and available ship holds."
-	_rename_button.disabled = _busy or not _surface_identity_confirmed or _planet_id <= 0
-	_labor_save.disabled = _busy or not _surface_identity_confirmed or _planet_id <= 0
+	_rename_button.disabled = _busy or not _surface_identity_confirmed or _planet_unowned or _planet_id <= 0
+	_labor_save.disabled = _busy or not _surface_identity_confirmed or _planet_unowned or _planet_id <= 0
 
 func _set_surface_identity_confirmed(confirmed: bool) -> void:
 	_surface_identity_confirmed = confirmed
@@ -677,8 +723,8 @@ func _set_surface_identity_confirmed(confirmed: bool) -> void:
 	_update_transfer_buttons()
 	_update_development_controls()
 	if is_instance_valid(_fighter_to_planet):
-		_fighter_to_planet.disabled = _busy or not confirmed or _planet_id <= 0
-		_fighter_to_ship.disabled = _busy or not confirmed or _planet_id <= 0
+		_fighter_to_planet.disabled = _busy or not confirmed or _planet_unowned or _planet_id <= 0
+		_fighter_to_ship.disabled = _busy or not confirmed or _planet_unowned or _planet_id <= 0
 
 func _confirm_citadel_construction() -> void:
 	if _busy or _planet_id <= 0 or _citadel_level < 0 or _citadel_level >= 6:
