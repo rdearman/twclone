@@ -195,7 +195,7 @@ down/restore path. `compose down` preserves the named volume; never use
 |---|---|---|
 | Existing public beta database snapshot | PASS (prior deployment evidence) | The deployed database was verified with 2,500 sectors, `turnsperday=200`, no sessions and no listed development accounts; 103 player rows were 101 NPCs and two internal actors. The Beta 1 RC did not modify it. |
 | Existing runtime database isolation | PASS (prior deployment evidence) | PostgreSQL has no published port; `twclone_runtime` is neither superuser nor permitted to create roles/databases. The current read-only check found no host listener on port 5432. |
-| Server full regression | PASS (RC source) | 2,500-sector disposable PostgreSQL run: 3,032 passed, 0 failed, 4 skipped; 176/177 suites executed, no blocked or unexecuted suites. The TLS suite was run separately, 4/4 passed. |
+| Server full regression | PASS (current source) | 2,500-sector disposable PostgreSQL run: 3,035 passed, 0 failed, 4 TLS cases intentionally skipped on the non-TLS listener; 176/177 suites executed. The dedicated TLS suite passed 4/4 on the same isolated QA cluster. All 177 suites and 3,039 cases were accounted for across the two runs. |
 | C engine gameplay unit regressions | PASS (current source) | `tests.v2/run_engine_regressions.sh` compiled and ran all four strict-warning C test programs successfully. |
 | Canonical TradeWars parity | PARTIAL | The 67-parent ledger now reports 66 VERIFIED and 1 PARTIAL. `COMBAT-02` includes the missing planetary destruction/bombardment capability tracked by #470; mechanics/costs are not defined in the approved V3 contract. This RC does not claim full original-game parity. |
 | Python client suite | PASS (RC source) | 839 passed. |

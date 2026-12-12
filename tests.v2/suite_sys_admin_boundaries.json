@@ -70,6 +70,24 @@
       "expect": { "status": "refused", "error_code": 402, "message": "Permission denied" }
     },
     {
+      "name": "Boundary: sysop.notice.create (Deny without forged success audit)",
+      "command": "sysop.notice.create",
+      "user": "sys_hacker",
+      "data": { "title": "SEC012 denied audit sentinel", "body": "Must not be created or audited", "severity": "info" },
+      "expect": { "status": "refused", "error_code": 402, "message": "Permission denied" }
+    },
+    {
+      "name": "Verify denied notice alias wrote no success audit or notice",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": { "sql": "SELECT (SELECT COUNT(*)=0 FROM engine_audit WHERE cmd_type='sysop.notice.create' AND details LIKE '%SEC012 denied audit sentinel%')::int,(SELECT COUNT(*)=0 FROM system_notice WHERE title='SEC012 denied audit sentinel')::int;" },
+      "expect": { "status": "ok" },
+      "asserts": [
+        { "path": "data.rows.0.0", "op": "==", "value": 1 },
+        { "path": "data.rows.0.1", "op": "==", "value": 1 }
+      ]
+    },
+    {
       "name": "Boundary: sys.npc.ferengi_tick_once (Deny)",
       "command": "sys.npc.ferengi_tick_once",
       "user": "sys_hacker",

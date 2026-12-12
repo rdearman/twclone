@@ -8,6 +8,8 @@ extern "C"
 #endif
 /* ---- system notices (persistent) ---- */
   int cmd_sys_notice_create (client_ctx_t * ctx, json_t * root);	// "sys.notice.create"
+  int cmd_sys_notice_create_audited (client_ctx_t * ctx, json_t * root,
+                                    int *created_out);
   int cmd_notice_list (client_ctx_t * ctx, json_t * root);	// "notice.list"
   int cmd_notice_ack (client_ctx_t * ctx, json_t * root);	// "notice.ack"
 /* ---- chat.* ---- */

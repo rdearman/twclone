@@ -780,8 +780,9 @@ int cmd_sysop_jobs_cancel(client_ctx_t *ctx, json_t *root) {
 
 int cmd_sysop_notice_create(client_ctx_t *ctx, json_t *root) {
     /* Alias to existing cmd_sys_notice_create but with sysop audit */
-    int rc = cmd_sys_notice_create(ctx, root);
-    if (rc == 0) {
+    int created = 0;
+    int rc = cmd_sys_notice_create_audited(ctx, root, &created);
+    if (created) {
         db_t *db = game_db_get_handle();
         json_t *j_data = json_object_get(root, "data");
         char *audit_payload = json_dumps(j_data, 0);

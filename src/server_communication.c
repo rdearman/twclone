@@ -192,9 +192,11 @@ broadcast_system_notice (int notice_id,
 }
 
 
-int
-cmd_sys_notice_create (client_ctx_t *ctx, json_t *root)
+static int
+cmd_sys_notice_create_impl (client_ctx_t *ctx, json_t *root, int *created_out)
 {
+  if (created_out)
+    *created_out = 0;
   /* SEC-009: fail closed. An unauthenticated or non-SysOp caller must never
      reach notice creation, regardless of any upstream dispatch gate. */
   if (ctx->player_id <= 0
@@ -267,7 +269,22 @@ cmd_sys_notice_create (client_ctx_t *ctx, json_t *root)
       json_object_set (resp, "expires_at", exp);
     }
   send_response_ok_take (ctx, root, "announce.created", &resp);
+  if (created_out)
+    *created_out = 1;
   return 0;
+}
+
+int
+cmd_sys_notice_create (client_ctx_t *ctx, json_t *root)
+{
+  return cmd_sys_notice_create_impl (ctx, root, NULL);
+}
+
+int
+cmd_sys_notice_create_audited (client_ctx_t *ctx, json_t *root,
+                               int *created_out)
+{
+  return cmd_sys_notice_create_impl (ctx, root, created_out);
 }
 
 

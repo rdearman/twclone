@@ -314,6 +314,18 @@ and ordinary-player SysOp denial cases. These are release regression evidence,
 not a substitute for the broader code audit requested by open issue #547.
 No completed remediation was reimplemented for this release candidate.
 
+The 2026-12-12 focused SysOp boundary review found that the
+`sysop.notice.create` alias wrote a success-shaped audit record even when its
+shared authorization handler refused an ordinary player or rejected invalid
+input. The notice itself remained protected; the defect was in audit
+integrity. The handler now exposes explicit creation success to the alias, and
+auditing occurs only after the notice is persisted and the success response is
+built. PostgreSQL acceptance verifies both denied requests (no notice and no
+success audit) and successful SysOp creation (one notice and one audit).
+The updated boundary suites passed 27/27 cases and the full disposable server
+regression passed 3,035 cases with the dedicated TLS suite passing 4/4. This
+focused fix does not close SEC-012 or issue #547.
+
 The 2026-12-12 Beta 1 RC regression, TLS smoke and disposable 200-turn reset
 results are recorded in [operations](OPERATIONS.md). The latest source CI
 security scan also passed on `06804cd0`. These establish candidate evidence

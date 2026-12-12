@@ -15,6 +15,17 @@
         "save": { "test_notice_id": "data.id" }
     },
     {
+        "name": "Successful notice creation has one matching success audit",
+        "command": "sys.raw_sql_exec",
+        "user": "admin",
+        "data": { "sql": "SELECT (SELECT COUNT(*)=1 FROM system_notice WHERE title='SysOp Notice' AND system_notice_id=@{test_notice_id})::int,(SELECT COUNT(*)=1 FROM engine_audit WHERE cmd_type='sysop.notice.create' AND details LIKE '%SysOp Notice%')::int;" },
+        "expect": { "status": "ok" },
+        "asserts": [
+            { "path": "data.rows.0.0", "op": "==", "value": 1 },
+            { "path": "data.rows.0.1", "op": "==", "value": 1 }
+        ]
+    },
+    {
         "name": "Delete Notice",
         "command": "sysop.notice.delete",
         "data": { "notice_id": "@{test_notice_id}" },
