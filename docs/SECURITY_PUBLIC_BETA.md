@@ -327,7 +327,8 @@ regression passed 3,035 cases with the dedicated TLS suite passing 4/4. This
 focused fix does not close SEC-012 or issue #547.
 
 The 2026-12-12 Beta 1 RC regression, TLS smoke and disposable 200-turn reset
-results are recorded in [operations](OPERATIONS.md). The latest source CI
-security scan also passed on `06804cd0`. These establish candidate evidence
+results are recorded in [operations](OPERATIONS.md). GitHub Actions security
+run [49031249718](https://github.com/rdearman/twclone/actions/runs/49031249718)
+passed on commit `5444e407`. These establish candidate evidence
 only; they do not clear #547 or replace the human UAT and wider security review
 required before a final public release.

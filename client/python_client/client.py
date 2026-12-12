@@ -8353,15 +8353,15 @@ def _planet_attack_response_type_matches(response: Any) -> bool:
 def _planet_attack_result_is_authoritative(data: Any, planet_id: int) -> bool:
     """Accept only the published combat.attack_planet result fields.
 
-    The client may display the server's loss/capture result, but it must not
-    turn a malformed success envelope into a gameplay fact.  Ownership and
-    destruction remain server-owned and are not inferred here.
+    Planet combat may display defense and fighter outcomes only. A capture-
+    shaped response contradicts Protocol 23 and is not shown as authoritative.
     """
     if not isinstance(data, dict) or type(data.get("planet_id")) is not int:
         return False
-    if data.get("planet_id") != planet_id or type(data.get("captured")) is not bool:
-        return False
-    if type(data.get("enslaved_colonists")) is not bool:
+    if (data.get("planet_id") != planet_id
+            or data.get("captured") is not False
+            or data.get("ownership_changed") is not False
+            or type(data.get("defenses_defeated")) is not bool):
         return False
     return all(
         type(data.get(field)) is int and data[field] >= 0
@@ -8372,8 +8372,8 @@ def _planet_attack_result_is_authoritative(data: Any, planet_id: int) -> bool:
 def _refresh_after_planet_attack(ctx: Context) -> None:
     """Reconcile every client-owned snapshot affected by planetary combat.
 
-    An attack may change fighters, ship survival, credits/ownership, and the
-    planet record before its response reaches the client.  A lost refresh must
+    An attack may change fighters, ship survival, and the planet's defense
+    record before its response reaches the client. A lost refresh must
     not prevent the remaining domains from being queried, and no local result
     is inferred when the server response is unavailable.
     """
@@ -8481,21 +8481,15 @@ def combat_attack_planet_flow(ctx: Context):
     if planet_id is None:
         print("The selected planet did not contain a valid authoritative server ID; no request was sent.")
         return
-    if input(f"Attack {planet.get('name', 'this planet')} (ID {planet_id})? This can destroy fighters and change ownership. (y/N): ").strip().lower() != "y":
+    if input(
+        f"Attack defenses on {planet.get('name', 'this planet')} (ID {planet_id})? "
+        "This may cost fighters. It does not change planet ownership or population; "
+        "claiming is a separate action after landing. (y/N): "
+    ).strip().lower() != "y":
         print("Cancelled.")
         return
-    enslavement_answer = input(
-        "If you are evil-aligned, enslave colonists if capture succeeds? [y/N]: "
-    ).strip().lower()
-    if enslavement_answer not in ("", "y", "yes", "n", "no"):
-        print("Invalid enslavement choice; no request was sent.")
-        return
-    enslave_colonists = enslavement_answer in ("y", "yes")
     try:
-        response = ctx.conn.rpc("combat.attack_planet", {
-            "planet_id": planet_id,
-            "enslave_colonists": enslave_colonists,
-        })
+        response = ctx.conn.rpc("combat.attack_planet", {"planet_id": planet_id})
     except (ConnectionError, OSError) as exc:
         ctx.state["last_rpc"] = None
         print(f"Planet attack outcome is uncertain after connection loss: {exc}")
@@ -8533,11 +8527,11 @@ def combat_attack_planet_flow(ctx: Context):
         return
     print("Authoritative planet attack result:")
     print(f"  Planet ID: {data.get('planet_id', planet_id)}")
-    print(f"  Captured: {data.get('captured', 'not reported')}")
+    print("  Ownership changed: no (combat does not transfer ownership).")
+    print("  Population changed: no.")
     print(f"  Attacker fighters remaining: {data.get('attacker_remaining_fighters', 'not reported')}")
     print(f"  Planet fighters remaining: {data.get('defender_remaining_fighters', 'not reported')}")
-    if isinstance(data.get("enslaved_colonists"), bool):
-        print(f"  Colonists enslaved: {data['enslaved_colonists']}")
+    print(f"  Defenses defeated: {'yes' if data.get('defenses_defeated') else 'no'}")
     _refresh_after_planet_attack(ctx)
 
 
