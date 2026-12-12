@@ -1,10 +1,10 @@
 # twclone
 
-## TWClone V3 Public Beta is Live — Download a Client and Play
+## TWClone V3 Public Beta Playtest — Join Now
 
-**[Public Beta — Play Now](https://twclone.impara.co.uk)**
+**[Open the public playtest site](https://twclone.impara.co.uk) to download a client, register, and play.**
 
-Visit the beta website to download the Godot graphical client or Python terminal client, register an account, and start playing on the public server.
+The playtest is open to players now. Visit the site for the Godot graphical client or Python terminal client, create an account, and join the shared public server.
 
 TWClone is a multiplayer TradeWars-style space game. Explore a shared 2,500-sector universe, trade at ports, develop planets, join corporations, and fight other players. The beta provides 200 turns per player each day. This is a public beta, not a final production release; expect bugs and gameplay changes.
 

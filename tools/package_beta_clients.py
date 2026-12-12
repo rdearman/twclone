@@ -13,8 +13,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = {
-    "python": ("client/python_client", "twclone-python-v3", "Linux x86_64 · Python 3.9+"),
-    "godot": ("client/godot_client/godot", "twclone-godot-project-v3", "Linux x86_64 · Godot 4.5.2"),
+    "python": ("client/python_client", "twclone-python-v3", "Linux x86_64 · Python 3.9+", ()),
+    "godot": ("client/godot_client/godot", "twclone-godot-project-v3", "Linux x86_64 · Godot 4.5.2", ("assets",)),
 }
 
 
@@ -25,23 +25,35 @@ def git(*args: str) -> bytes:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--commit", default="HEAD")
+    parser.add_argument("--version", help="Release version recorded in the manifest")
     parser.add_argument("--output", type=Path, default=ROOT / "website-beta" / "downloads")
     args = parser.parse_args()
     commit = git("rev-parse", args.commit).decode().strip()
     short = commit[:12]
+    version = args.version or f"v3-beta-{short}"
     epoch = int(git("show", "-s", "--format=%ct", commit).decode().strip())
     stamp = datetime.fromtimestamp(max(epoch, 315532800), timezone.utc)
     zip_time = (stamp.year, stamp.month, stamp.day, stamp.hour, stamp.minute, stamp.second // 2 * 2)
     args.output.mkdir(parents=True, exist_ok=True)
     records = []
 
-    for kind, (source_root, prefix, platform) in PACKAGES.items():
+    for kind, (source_root, prefix, platform, extra_roots) in PACKAGES.items():
         name = f"{prefix}-{short}.zip"
         output = args.output / name
-        paths = git("ls-tree", "-r", "--name-only", commit, "--", source_root).decode().splitlines()
+        archive_paths = []
+        source_paths = git("ls-tree", "-r", "--name-only", commit, "--", source_root).decode().splitlines()
+        for path in source_paths:
+            relative = path[len(source_root) + 1:]
+            # This is a repository symlink to the shared artwork catalogue.
+            # Store the actual catalogue below, not the symlink target text.
+            if kind == "godot" and relative == "assets":
+                continue
+            archive_paths.append((path, relative))
+        for extra_root in extra_roots:
+            extra_paths = git("ls-tree", "-r", "--name-only", commit, "--", extra_root).decode().splitlines()
+            archive_paths.extend((path, f"{extra_root}/{path[len(extra_root) + 1:]}") for path in extra_paths)
         with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-            for path in sorted(paths):
-                relative = path[len(source_root) + 1:]
+            for path, relative in sorted(archive_paths, key=lambda entry: entry[1]):
                 if not relative or ".godot/" in relative or relative.startswith(".godot/"):
                     continue
                 info = zipfile.ZipInfo(f"{prefix}-{short}/{relative}", zip_time)
@@ -73,7 +85,7 @@ def main() -> int:
         alias = args.output / aliases[item["client"]]
         alias.write_bytes((args.output / item["file"]).read_bytes())
     (args.output / "release.json").write_text(json.dumps({
-        "version": f"v3-beta-{short}",
+        "version": version,
         "commit": commit,
         "release_date": stamp.strftime("%Y-%m-%d"),
         "artifacts": records,
