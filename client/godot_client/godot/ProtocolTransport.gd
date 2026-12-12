@@ -64,6 +64,11 @@ func connect_to_server(host: String, port: int, use_tls: bool = false, trusted_c
 	return error
 
 func poll(_delta: float = 0.0) -> void:
+	# Main polls the transport every frame, including after logout or a failed
+	# connection. Do not recreate a TLS stream over a socket that was deliberately
+	# closed; doing so causes repeated mbedTLS errors and unnecessary CPU use.
+	if not _connecting and not _connected_announced:
+		return
 	_socket.poll()
 	var status := _socket.get_status()
 	if _connecting and status != StreamPeerTCP.STATUS_CONNECTED and Time.get_ticks_msec() >= _connection_deadline_ms:
@@ -93,6 +98,8 @@ func poll(_delta: float = 0.0) -> void:
 				_read_available()
 			elif tls_status == StreamPeerTLS.STATUS_ERROR or tls_status == StreamPeerTLS.STATUS_ERROR_HOSTNAME_MISMATCH:
 				_mark_disconnected("TLS certificate verification failed.")
+			elif tls_status == StreamPeerTLS.STATUS_DISCONNECTED:
+				_mark_disconnected("The verified TLS connection was closed by the server.")
 		else:
 			_announce_connected()
 			_read_available()
@@ -136,6 +143,7 @@ func close(reason: String = "Client disconnected.") -> void:
 	_socket.disconnect_from_host()
 	_connected_announced = false
 	_connecting = false
+	_tls_enabled = false
 	_connection_deadline_ms = 0
 	_buffer = ""
 	if was_connected or was_connecting:
@@ -146,6 +154,8 @@ func close(reason: String = "Client disconnected.") -> void:
 		transport_disconnected.emit(reason)
 
 func is_transport_connected() -> bool:
+	if not _connected_announced:
+		return false
 	if _tls_enabled:
 		return _tls_socket != null and _tls_socket.get_status() == StreamPeerTLS.STATUS_CONNECTED
 	return _socket.get_status() == StreamPeerTCP.STATUS_CONNECTED
@@ -324,6 +334,7 @@ func _mark_disconnected(reason: String) -> void:
 		return
 	_connected_announced = false
 	_connecting = false
+	_tls_enabled = false
 	_buffer = ""
 	_fail_pending(Protocol.disconnected_result(reason))
 	if _tls_socket != null:

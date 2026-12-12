@@ -335,6 +335,35 @@ func _warp_via_menu(destination: int) -> bool:
 	var menu = app.gameplay_view.command_menu
 	if int(app.client_state.snapshot().get("hud", {}).get("sector_id", 0)) == destination:
 		return true
+	var current_sector: Dictionary = app.client_state.snapshot().get("sector", {})
+	var adjacent: Array = current_sector.get("adjacent_sector_ids", [])
+	if destination not in adjacent:
+		# Non-adjacent destinations must use the ordinary route planner and
+		# Autonav UI. A direct warp is intentionally limited to linked sectors.
+		menu.select_category("NAVIGATION")
+		await process_frame
+		var destination_input := _find_line_edit(app.gameplay_view, "ENTER DESTINATION SECTOR #")
+		var plot_button := _find_button(app.gameplay_view, "PLOT ROUTE")
+		if destination_input == null or plot_button == null:
+			return false
+		destination_input.text = str(destination)
+		plot_button.pressed.emit()
+		var plotted := await _wait_until(func() -> bool:
+			return int(app._route_destination) == destination and not app._planned_route.is_empty() and not menu._busy,
+			240
+		)
+		if not plotted:
+			return false
+		var express_button := _find_button(app.gameplay_view, "EXPRESS")
+		if express_button == null or express_button.disabled:
+			return false
+		express_button.pressed.emit()
+		return await _wait_until(func() -> bool:
+			return (int(app.client_state.snapshot().get("hud", {}).get("sector_id", 0)) == destination
+				and not app._route_running and app._pending_game_commands.is_empty()
+				and not app._command_refresh_pending),
+			720
+		)
 	menu.select_category("NAVIGATION")
 	await process_frame
 	var warp_button := _find_button(menu._action_list, "Warp to sector number")
@@ -358,6 +387,16 @@ func _warp_via_menu(destination: int) -> bool:
 			and app._pending_game_commands.is_empty() and not app._command_refresh_pending),
 		240
 	)
+
+func _find_line_edit(node: Node, placeholder: String) -> LineEdit:
+	var pending: Array[Node] = [node]
+	while not pending.is_empty():
+		var current: Node = pending.pop_back()
+		if current is LineEdit and (current as LineEdit).placeholder_text == placeholder:
+			return current as LineEdit
+		for child in current.get_children():
+			pending.append(child)
+	return null
 
 func _perform_port_trade(buy_port_id: int, buy_sector: int, sell_port_id: int, sell_sector: int, return_sector: int) -> bool:
 	if not await _warp_via_menu(buy_sector):

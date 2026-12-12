@@ -10,7 +10,9 @@ var failures: Array = []
 func _init() -> void:
 	_test_protocol_status_and_redaction()
 	_test_request_lifecycle_and_timeout()
+	_test_request_ids_are_unique_across_client_instances()
 	_test_connection_timeout_configuration()
+	_test_closed_transport_poll_is_inert()
 	_test_framing_and_correlation()
 	_test_events_and_invalid_frames()
 	_test_disconnect_and_late_reply()
@@ -18,7 +20,7 @@ func _init() -> void:
 	_test_structured_results()
 	_test_event_classification()
 	if failures.is_empty():
-		print("Godot protocol tests: 9 passed")
+		print("Godot protocol tests: 11 passed")
 		quit(0)
 	else:
 		for failure in failures:
@@ -57,6 +59,14 @@ func _test_request_lifecycle_and_timeout() -> void:
 	_check(expired.size() == 1 and expired[0]["id"] == "r2", "expired request was not reported")
 	_check(manager.size() == 0, "expired request remained pending")
 
+func _test_request_ids_are_unique_across_client_instances() -> void:
+	var first_launch = RequestManager.new()
+	var second_launch = RequestManager.new()
+	var first_id := first_launch.next_id()
+	var second_id := second_launch.next_id()
+	_check(first_id != second_id, "request IDs collided across client launches")
+	_check(first_id.begins_with("godot-") and second_id.begins_with("godot-"), "request IDs lost the client namespace")
+
 func _test_connection_timeout_configuration() -> void:
 	var transport = Transport.new(15.0, 10, 5.0)
 	_check(is_equal_approx(transport.request_timeout_seconds, 15.0), "response timeout was not kept separate at 15 seconds")
@@ -68,6 +78,17 @@ func _test_connection_timeout_configuration() -> void:
 	transport._mark_disconnected("Connection timed out after 5 seconds.")
 	_check(failures_seen.size() == 1 and failures_seen[0].contains("timed out"), "connection timeout did not produce a recoverable failure")
 	_check(not transport._connecting, "connection timeout left transport in connecting state")
+
+func _test_closed_transport_poll_is_inert() -> void:
+	var transport = Transport.new()
+	var polls_before: int = int(transport._socket.get_status())
+	transport.poll(0.016)
+	_check(int(transport._socket.get_status()) == polls_before, "idle closed transport changed socket state while polling")
+	transport._tls_enabled = true
+	transport.close("test close")
+	_check(not transport._tls_enabled, "closed transport retained TLS mode")
+	transport.poll(0.016)
+	_check(not transport.is_transport_connected(), "closed transport reported an active connection")
 
 func _test_framing_and_correlation() -> void:
 	var transport = Transport.new(15.0, 10)

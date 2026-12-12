@@ -6,10 +6,18 @@ extends RefCounted
 var timeout_seconds: float = 15.0
 var _sequence: int = 0
 var _pending: Dictionary = {}
+var _instance_prefix := ""
+
+func _init() -> void:
+	# Request IDs can key durable server notices. They must remain unique across
+	# client launches, including launches that reuse a PID or start in the same
+	# millisecond, so use a per-instance random UUID-sized prefix.
+	var instance_bytes := Crypto.new().generate_random_bytes(16)
+	_instance_prefix = "godot-%s" % instance_bytes.hex_encode()
 
 func next_id() -> String:
 	_sequence += 1
-	return "godot-%04d" % _sequence
+	return "%s-%04d" % [_instance_prefix, _sequence]
 
 func register(request_id: String, command: String, now_ms: int = -1) -> void:
 	if now_ms < 0:
