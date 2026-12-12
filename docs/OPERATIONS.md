@@ -1,10 +1,10 @@
 # Operations
 
-This is the operational entry point for local administration, security and deployment readiness. External deployment and cutover procedures are separate from gameplay parity and require their own authorization.
+This is the operational entry point for local administration, security and the deployed V3 beta. The live beta is isolated from the LAN AI playtest and from Impara application infrastructure.
 
-## V3 beta candidate (prepared, not deployed)
+## V3 beta deployment (Netcup, 2026-11-22)
 
-The candidate profile is [`docker/bigbang.beta.json`](../docker/bigbang.beta.json)
+The deployed profile is [`docker/bigbang.beta.json`](../docker/bigbang.beta.json)
 and the isolated PostgreSQL/runtime stack is [`compose.beta.yaml`](../compose.beta.yaml).
 The profile preserves the development `bin/bigbang.json`; it sets an exact
 2,500-sector universe, 200 turns per day, a deterministic seed, density 4,
@@ -16,16 +16,13 @@ and `BOT01`–`BOT10`) were absent. The two internal actors' seed passwords were
 replaced with random Argon2id hashes during bootstrap. The runtime role had no
 superuser, create-role or create-database flags.
 
-This is a candidate configuration, not a balance approval. `planet_ratio=30`
-is inherited from the former beta profile and creates 750 starting planets;
-the development file's `0.01` is not comparable without checking generator
-semantics. `max_total_planets=3000` permits growth beyond the 750 generated
-worlds, while `max_planets_per_sector=6` and `genesis_block_at_cap=1` enforce
-the configured per-sector cap. These materially affect world density and
-Genesis availability and require the game owner to approve them before an
-external beta. `startingcredits=5000` is explicit. No other economy rates,
-prices or reward values were tuned. The development file's `turnsperday=999999`
-is deliberately not copied.
+The deployed universe uses `planet_ratio=30`, which generated 750 starting
+planets; `max_total_planets=3000`, `max_planets_per_sector=6`, and
+`genesis_block_at_cap=1` govern later growth and Genesis availability. These
+are configuration choices, not a claim that the economy has been quantitatively
+balanced. `startingcredits=5000` is explicit. No prices, production rates,
+interest or NPC rewards were tuned. The development file's `turnsperday=999999`
+was not copied.
 
 New accounts receive the configured 200 turns at registration. Existing
 accounts retain their current balance until the next scheduled daily reset;
@@ -38,7 +35,57 @@ protocol contains no turn-grant command; the AI
 playtest grant utility is an isolated administrative tool and is not included
 in this runtime image.
 
-### Candidate commands
+### Live deployment and management
+
+The live Netcup service currently runs source commit
+`06aa8f18afee3c7e04a62c2a6fa3f3224b7bad78`; its image is
+`sha256:a46cc1690fa97b722f0bf646b5a4fad5d7307eb066f9b7b8bf727fa268ab2bbb`.
+This is the existing public beta, not the Beta 1 release candidate prepared
+below. A read-only check on 2026-12-12 found `twclone-beta.service` active, the
+game and database containers healthy, and no host listener on PostgreSQL
+port 5432. No production service or data was changed during RC preparation.
+The website is [twclone.impara.co.uk](https://twclone.impara.co.uk); the game
+endpoint is `game.twclone.impara.co.uk:12483` and requires verified TLS. The
+website is static Nginx content and the game protocol is a separate direct
+DNS-only TCP/TLS listener.
+
+Only Linux x86_64 packages are currently published: the Python client requires
+Python 3.9+, and the Godot project package requires Godot 4.5.2. The release
+manifest at `/downloads/release.json` contains package sizes and SHA-256 hashes.
+The deployed hashes are Python
+`b79114b504fdfb04c69f58abbde0f88a6bbe19647d93ead055d6b9257be9328b` and Godot
+`c37023888c196b0733547058706274bb60fb333e1e36a10fe5a1408278f6ca05`.
+
+The host is `twclone` (62.83.125.84). Application source and Compose release
+are under `/opt/twclone-beta/current`; protected configuration is under
+`/etc/twclone-beta`. PostgreSQL is private to the Compose network and has no
+published host port. The game process runs as UID/GID 10001 in its container;
+the TLS private key is not world-readable. The host firewall allows only SSH,
+HTTP/HTTPS and game TCP/12483.
+
+```sh
+ssh twclone
+systemctl status twclone-beta.service
+systemctl restart twclone-beta.service
+systemctl stop twclone-beta.service
+systemctl start twclone-beta.service
+journalctl -u twclone-beta.service -f
+docker compose -p twclone-beta -f /opt/twclone-beta/current/compose.beta.yaml --env-file /etc/twclone-beta/.env.beta ps
+docker compose -p twclone-beta -f /opt/twclone-beta/current/compose.beta.yaml --env-file /etc/twclone-beta/.env.beta logs -f game
+systemctl start twclone-beta-backup.service
+```
+
+The service is `Type=oneshot` with `RemainAfterExit=yes`; an `active (exited)`
+systemd state is expected. Its start helper checks PostgreSQL and starts only
+the game container. It never runs migrations or BigBang during routine restart.
+The game and website Certbot lineages use the Nginx-served webroot challenge;
+their deploy hooks restart the game or reload Nginx after successful renewal.
+Renewal staging checks succeeded for the configured TWClone certificates.
+
+### Initial provisioning commands (reference only)
+
+These commands describe the original clean install. **Do not rerun the
+initializer or migration against the live database.**
 
 Prepare `/etc/twclone-beta` on the deployment host and provision independent
 database secrets. The game certificate is
@@ -83,10 +130,11 @@ The game listener is intended for direct DNS-only TCP/TLS on port 12483.
 Only the website hostname is HTTP-proxied by Cloudflare. Do not put the raw
 game socket behind Cloudflare's normal HTTP proxy or route it through Nginx.
 The C server loads its certificate during startup and does not reload TLS on
-SIGHUP. Install `deploy/certbot/twclone-beta-game-deploy.sh` as a Certbot deploy
-hook after the Compose service is installed; it atomically copies renewed
-material with the key mode above and restarts `twclone-beta.service`. The hook
-must be tested on the approved deployment host before enabling renewal.
+SIGHUP. The installed `deploy/certbot/twclone-beta-game-deploy.sh` Certbot hook
+atomically copies renewed material with the key mode above and restarts
+`twclone-beta.service`. The website hook reloads Nginx. Both named TWClone
+certificates use the Nginx webroot challenge so renewal does not contend for
+port 80.
 
 The migration is a one-shot dependency of `up`; do not run it manually and
 then call `up` against the same nonempty database. BigBang intentionally refuses
@@ -141,24 +189,25 @@ schema migrations with an older binary unless that migration has a tested
 down/restore path. `compose down` preserves the named volume; never use
 `down -v` for an operational deployment.
 
-### Readiness snapshot (2026-11-22)
+### Beta 1 RC verification (2026-12-12)
 
 | Gate | Result | Evidence / blocker |
 |---|---|---|
-| Candidate 2,500-sector / 200-turn clean BigBang | PASS | Disposable fresh-volume Compose rehearsal; exact sector count and bootstrap counts verified. |
-| Development users/sessions/assets excluded | PASS for listed accounts | Fresh DB had no `newguy`, `ai_qa_bot`, `ai_player`, `BOT01`–`BOT10`; no prior sessions/assets were imported. Internal System/Federation actors remain as fresh server-owned seed rows with random locked passwords. |
-| PostgreSQL runtime role separation | PASS | Fresh role is non-superuser and cannot create roles/databases; database/network are private to Compose. |
-| Python suite | PASS | 834 passed with local socket access; Python client supports verified TLS via `--tls` and `--ca-cert`. |
-| Godot 4.5.2 offline suite | PASS | Official 4.5.2 suite: 106 passed, 0 failed, 8 live-server scripts skipped; live TLS acceptance is run separately. |
-| `tests.v2` unit suite | PASS | Daily-reset and beta-bootstrap contract tests passed against the configured 200-turn candidate. |
-| Full 2,500-sector disposable PostgreSQL regression | PASS | 3,017 passed, 0 failed, 4 skipped; 176/177 suites executed, 1 intentionally skipped TLS suite; 0 unexecuted/blocked. The TLS suite requires its dedicated TLS-enabled run, tracked separately below. |
-| Dedicated TLS smoke suite | PASS | TLS smoke: 4/4 passed. |
-| Godot live TLS journey | PASS on disposable candidate | Godot 4.5.2 registered, navigated, scanned, bought and sold through menus, logged out, and reconnected after server restart. Candidate used an isolated test certificate, not the public Netcup hostname. |
-| Python live TLS login / registration | PASS on disposable candidate | Python CLI registered over verified TLS, warped to sector 2, and bought two ORG through its menu; authoritative `trade_log` records the transaction. |
-| 200-turn allocation/reset | PASS on disposable candidate | Persisted setting was 200; actual scheduler reset a player from 7 to 200 turns at the due time. |
-| Backup/restore operational rehearsal | PARTIAL | Prior local custom-format restore exists; no off-host restore run for this candidate. |
-| Firewall/host ownership/admin QA account/off-host TLS | NOT TESTED | Requires the actual deployment owner and environment-specific approval. |
-| Beta readiness | DEPLOYMENT GATES REMAIN | Candidate gameplay/configuration gates pass. Netcup hardening, website origin HTTPS, scheduled backup verification and external acceptance must be completed before announcing the public beta. |
+| Existing public beta database snapshot | PASS (prior deployment evidence) | The deployed database was verified with 2,500 sectors, `turnsperday=200`, no sessions and no listed development accounts; 103 player rows were 101 NPCs and two internal actors. The Beta 1 RC did not modify it. |
+| Existing runtime database isolation | PASS (prior deployment evidence) | PostgreSQL has no published port; `twclone_runtime` is neither superuser nor permitted to create roles/databases. The current read-only check found no host listener on port 5432. |
+| Server full regression | PASS (RC source) | 2,500-sector disposable PostgreSQL run: 3,032 passed, 0 failed, 4 skipped; 176/177 suites executed, no blocked or unexecuted suites. The TLS suite was run separately, 4/4 passed. |
+| Python client suite | PASS (RC source) | 839 passed. |
+| `tests.v2` Python suite | PASS (RC source) | 294 passed, 7 skipped, 227 subtests passed. |
+| Godot client suite | PASS (available local runtime) | Godot 4.5.1: 114 scripts, 106 passed, 0 failed, 8 live-server scripts skipped. Godot 4.5.2 was not available to re-run for this RC; prior 4.5.2 acceptance is historical evidence only. |
+| Clean beta BigBang install | PASS (disposable) | The beta template initialized exactly 2,500 reachable sectors; fresh registration and server handshake passed, and the new player received exactly 200 turns (7/7 executed cases). |
+| 200-turn daily reset | PASS (RC source, disposable) | The actual registered scheduler advanced one simulated day; an ordinary player's persisted 17 turns reset to 200 and the authenticated session observed 200 (10/10 executed cases). |
+| Python/Godot live journeys | NOT RE-RUN against RC | The live client journeys below refer to the previously deployed source. RC-specific human UAT remains pending; do not treat the existing beta journey as RC acceptance. |
+| Public TLS and website origin HTTPS | PASS | Game hostname chain and hostname validation return `Verify return code: 0 (ok)` on TCP/12483; origin HTTPS returns 200; public Cloudflare website and both package URLs return 200. |
+| Client artifact integrity | PASS | Public download hashes match the release manifest and deployed files. Only Linux x86_64 packages are advertised. |
+| Live server compatibility baseline | PASS (read-only) | Netcup remains on the earlier deployed commit/image above. The Beta 1 RC was not deployed; use the local packages and human UAT checklist for author testing. |
+| Backup and restore | PASS | Daily backup timer is active; custom-format dump checksum and `pg_restore --list` passed; dump restored into a disposable verification database and validated, then that temporary database was removed. No off-host copy is configured. |
+| Renewal | PASS | Both TWClone certificate renewal configurations use the Nginx webroot; per-certificate staging reconfiguration checks succeeded. The game renewal hook restarts the game; the website hook reloads Nginx. |
+| Public beta status | DEPLOYED | Website and game server are live at the endpoints above. See the scoped gameplay and off-host-backup limitations in this table. |
 
 ## Release boundary
 

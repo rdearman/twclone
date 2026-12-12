@@ -227,7 +227,7 @@ sudo -u postgres psql -X -d postgres -c \
   "SELECT datname, pg_get_userbyid(datdba) AS owner, datallowconn FROM pg_database ORDER BY datname;"
 ```
 
-## Beta decision
+## Historical beta decision (2026-11-22)
 
 ### Deployment-readiness matrix
 
@@ -273,3 +273,30 @@ Before reconsidering even a restricted beta:
    exposure disabled until separately authorized.
 4. Complete migration, gameplay regression, backup/restore, monitoring and
    incident-response review before any broader release.
+
+## Evidence reconciliation (2026-12-12)
+
+The NO-GO above records the local pre-deployment assessment as of 2026-11-22;
+it is not a description of the current Netcup deployment. A read-only check of
+the authorized `twclone` host on 2026-12-12 found the existing beta service
+active, its game and database containers healthy, image digest
+`sha256:a46cc1690fa97b722f0bf646b5a4fad5d7307eb066f9b7b8bf727fa268ab2bbb`,
+and no host PostgreSQL listener on port 5432. The deployed Compose release path
+identifies source commit `06aa8f18afee3c7e04a62c2a6fa3f3224b7bad78`. No
+deployment, credential or database changes were made during Beta 1 RC work.
+
+Security remediation commits `fa55cc4d`, `14a4a368`, `5c53d4b6`,
+`0aae8ebb` and `06aa8f18` are present locally. The repository defines a
+security workflow (`.github/workflows/security.yml`) for secret scanning,
+Semgrep, dependency audits and image scanning. The current GitHub issue states
+and latest CI results could not be checked: the configured `gh` token is
+invalid. The owner reports issues #536–#546 closed and #547 outstanding; this
+status is not independently verified here. SEC-012 remains deferred as
+recorded by the security programme. No completed remediation was reimplemented
+for this release candidate.
+
+The 2026-12-12 Beta 1 RC regression, TLS smoke and disposable 200-turn reset
+results are recorded in [operations](OPERATIONS.md). They establish local
+candidate acceptance only. They do not clear #547, establish current CI
+success, or replace the human UAT and security review required before a final
+public release.
