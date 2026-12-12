@@ -51,6 +51,11 @@ jobs:
           set -euo pipefail
           audit_venv="$RUNNER_TEMP/twclone-${{ matrix.project }}-audit"
           python -m venv "$audit_venv"
+          # setup-python may seed the venv with a pip version that has known
+          # vulnerabilities. Upgrade the auditor environment before auditing
+          # it so the report reflects project dependencies, not the runner's
+          # bootstrap tooling.
+          "$audit_venv/bin/python" -m pip install --disable-pip-version-check --upgrade 'pip>=26.2,<27'
           "$audit_venv/bin/python" -m pip install --disable-pip-version-check pip-audit
           case "${{ matrix.project }}" in
             gateway)
@@ -72,7 +77,9 @@ jobs:
       - name: build image
         run: docker build -t twclone-beta-game:scan .
       - name: trivy image scan
-        uses: aquasecurity/trivy-action@v0.28.0
+        # v0.36.0 is an immutable, verified release and pins setup-trivy v0.2.6
+        # by commit SHA. Older action tags referenced the removed v0.2.1 tag.
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: twclone-beta-game:scan
           severity: CRITICAL,HIGH
