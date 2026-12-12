@@ -1,7 +1,9 @@
 FROM debian:bookworm-slim AS build
 
 ENV DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
+ && apt-get install -y --no-install-recommends \
     autoconf automake gcc g++ make libtool pkg-config \
     libjansson-dev libpq-dev libssl-dev libreadline-dev libargon2-dev \
     libbsd-dev uuid-dev \
@@ -19,7 +21,9 @@ ENV DEBIAN_FRONTEND=noninteractive
 # default server log in a writable, ephemeral location unless deployment config
 # explicitly selects a persistent log path.
 ENV TWCLONE_LOG_PATH=/tmp/twclone.log
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
+ && apt-get install -y --no-install-recommends \
     libjansson4 libpq5 libssl3 libreadline8 libargon2-1 libbsd0 \
     postgresql-client python3 python3-psycopg python3-jwt python3-cryptography \
  && rm -rf /var/lib/apt/lists/* \
