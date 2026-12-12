@@ -295,14 +295,18 @@ and SysOp authorization. The closed issue records establish the owners'
 reported remediation/deployment evidence; they do not establish that every
 broader SEC-012 audit area is complete for this RC.
 
-The hosted security workflow on baseline commit `0aae8ebb` completed secret
-scanning, Semgrep and pip-audit successfully. The container-scan job failed
-before running because `aquasecurity/trivy-action@0.28.0` did not resolve.
-The workflow reference has been corrected to the official `v0.28.0` release;
-this source correction requires a subsequent hosted run to establish Trivy
-results. No local Trivy executable was available, so no image-vulnerability
-result is claimed. The source commit is not pushed by this work; a hosted run
-for the corrected workflow remains pending.
+The hosted security workflow passed on source commit `254fac02` in
+[run 49024907727](https://github.com/rdearman/twclone/actions/runs/49024907727):
+secret scan, Semgrep, the gateway/AI-player/Angular-gateway dependency audits,
+the container build and Trivy image scan all succeeded. The prior run exposed
+16 HIGH Debian-package findings in the runtime image; the image build now
+installs current Debian security updates, and the follow-up Trivy scan reported
+no HIGH or CRITICAL findings. The workflow upgrades the audit venv's seeded
+pip before auditing, and uses the signed immutable Trivy Action v0.36.0 release
+with its pinned setup-trivy v0.2.6 dependency.
+
+This CI result does not close SEC-012 (#547), prove deployment configuration,
+or replace the wider code audit and human UAT required for the final release.
 
 The RC's full disposable PostgreSQL regressions exercise high-risk gameplay
 contracts, including transaction, ownership, combat, corporation, protocol
