@@ -295,15 +295,15 @@ and SysOp authorization. The closed issue records establish the owners'
 reported remediation/deployment evidence; they do not establish that every
 broader SEC-012 audit area is complete for this RC.
 
-The hosted security workflow passed on source commit `254fac02` in
-[run 49024907727](https://github.com/rdearman/twclone/actions/runs/49024907727):
+The latest hosted security workflow passed on source commit `06804cd0` in
+[run 49026043676](https://github.com/rdearman/twclone/actions/runs/49026043676):
 secret scan, Semgrep, the gateway/AI-player/Angular-gateway dependency audits,
-the container build and Trivy image scan all succeeded. The prior run exposed
-16 HIGH Debian-package findings in the runtime image; the image build now
-installs current Debian security updates, and the follow-up Trivy scan reported
-no HIGH or CRITICAL findings. The workflow upgrades the audit venv's seeded
-pip before auditing, and uses the signed immutable Trivy Action v0.36.0 release
-with its pinned setup-trivy v0.2.6 dependency.
+the container build and Trivy image scan all succeeded. The earlier scan
+exposed 16 HIGH Debian-package findings in the runtime image; the image build
+now installs current Debian security updates, and the follow-up Trivy scan
+reported no HIGH or CRITICAL findings. The workflow upgrades the audit venv's
+seeded pip before auditing, and uses the signed immutable Trivy Action v0.36.0
+release with its pinned setup-trivy v0.2.6 dependency.
 
 This CI result does not close SEC-012 (#547), prove deployment configuration,
 or replace the wider code audit and human UAT required for the final release.
@@ -315,7 +315,7 @@ not a substitute for the broader code audit requested by open issue #547.
 No completed remediation was reimplemented for this release candidate.
 
 The 2026-12-12 Beta 1 RC regression, TLS smoke and disposable 200-turn reset
-results are recorded in [operations](OPERATIONS.md). They establish local
-candidate acceptance only. They do not clear #547, establish current CI
-success, or replace the human UAT and security review required before a final
-public release.
+results are recorded in [operations](OPERATIONS.md). The latest source CI
+security scan also passed on `06804cd0`. These establish candidate evidence
+only; they do not clear #547 or replace the human UAT and wider security review
+required before a final public release.
