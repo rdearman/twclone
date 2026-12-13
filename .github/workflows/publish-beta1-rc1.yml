@@ -12,13 +12,13 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
-    if: github.ref == 'refs/heads/v3-development' && github.event.head_commit.message == 'release: publish v3.0.0-beta.1-rc1'
     runs-on: ubuntu-latest
     steps:
-      - name: Download the tagged, checksum-verified release bundle
+      - name: Download and verify the tagged RC1 bundle
         shell: bash
         run: |
           set -euo pipefail
+          tag='v3.0.0-beta.1-rc1'
           mkdir dist
           base='https://twclone.impara.co.uk/downloads/rc1-stage-ce4cfc6d'
           files=(
@@ -44,12 +44,19 @@ jobs:
           assert m["tag"]["name"] == "v3.0.0-beta.1-rc1"
           assert m["tag"]["target_commit"] == m["source_commit"]
           PY
-      - name: Publish the GitHub prerelease
+      - name: Publish the public prerelease
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+        shell: bash
         run: |
-          gh release create v3.0.0-beta.1-rc1 \
+          set -euo pipefail
+          tag='v3.0.0-beta.1-rc1'
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; no duplicate publication."
+            exit 0
+          fi
+          gh release create "$tag" \
             --title 'TWClone V3 Beta 1 Release Candidate 1' \
             --notes-file dist/RELEASE_NOTES.md \
             --target ce4cfc6d04ec93f27692eb82d95d919f5b33f1ae \
