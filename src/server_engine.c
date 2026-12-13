@@ -123,6 +123,7 @@ static const CronHandler CRON_REGISTRY[] = {
   {"system_notice_ttl", engine_notice_ttl_sweep},
   {"deadletter_retry", sweeper_engine_deadletter_retry},
   {"planet_id_sequence_reconcile", h_planet_id_sequence_reconcile},
+  {"planet_detonation_resolution", h_planet_detonation_resolution},
   {"citadel_construction_reap", h_citadel_construction_reap},
   {"market_state_decay", h_market_state_decay},
   {NULL, NULL}			/* required terminator */
@@ -155,6 +156,21 @@ h_planet_id_sequence_reconcile (db_t *db, int64_t now_s)
 
   LOGI ("[cron] Planet ID sequence reconciled");
   unlock (db, "planet_id_sequence_reconcile");
+  return 0;
+}
+
+int
+h_planet_detonation_resolution (db_t *db, int64_t now_s)
+{
+  int rc = db_planet_detonations_resolve_due (db, now_s,
+      g_cfg.death.xp_loss_flat, g_cfg.death.xp_loss_percent,
+      g_cfg.death.max_per_day, g_cfg.death.big_sleep_duration_seconds);
+  if (rc < 0) {
+    LOGE ("[cron] Atomic Detonator settlement failed; pending rows remain retryable");
+    return rc;
+  }
+  if (rc > 0)
+    LOGI ("[cron] settled %d due Atomic Detonator event(s)", rc);
   return 0;
 }
 

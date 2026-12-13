@@ -415,6 +415,19 @@
           }
         },
         {
+          "key": "a",
+          "label": "(A) Arm Atomic Detonator",
+          "action": {
+            "pycall": "planet_detonate_flow"
+          },
+          "show_if": [
+            "on_planet"
+          ],
+          "hide_if": [
+            "is_earth_planet"
+          ]
+        },
+        {
           "key": "q",
           "label": "(Q) Back to Main Menu",
           "action": {

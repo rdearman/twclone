@@ -211,7 +211,7 @@ settle_destruction_insurance (db_t *db, int64_t player_id, int64_t ship_id,
   return 0;
 }
 
-int repo_ships_handle_destruction(db_t *db,
+static int repo_ships_handle_destruction_internal(db_t *db,
                                   int64_t victim_pid,
                                   int64_t victim_sid,
                                   int64_t killer_pid,
@@ -222,7 +222,8 @@ int repo_ships_handle_destruction(db_t *db,
                                   int64_t max_per_day,
                                   int64_t big_sleep,
                                   int64_t now_ts,
-                                  int32_t *result_code_out)
+                                  int32_t *result_code_out,
+                                  bool own_transaction)
 {
     (void) killer_pid;
     (void) max_per_day; /* V3 destruction always pods; no daily pod cap. */
@@ -231,7 +232,7 @@ int repo_ships_handle_destruction(db_t *db,
         return ERR_INVALID_ARG;
 
     db_error_t err = {0};
-    if (!db_tx_begin(db, DB_TX_IMMEDIATE, &err))
+    if (own_transaction && !db_tx_begin(db, DB_TX_IMMEDIATE, &err))
         return err.code ? err.code : ERR_DB_TX;
     char sql[1024];
     db_res_t *res = NULL;
@@ -297,7 +298,8 @@ int repo_ships_handle_destruction(db_t *db,
       "installed_shields=0,mines=0,limpets=0,genesis=0,detonators=0,"
       "probes=0,photons=0,beacons=0,cloaking_devices=0,has_transwarp=FALSE,"
       "has_planet_scanner=FALSE,has_long_range_scanner=FALSE,cloaked=NULL,"
-      "ore=0,organics=0,equipment=0,colonists=0,slaves=0,weapons=0,drugs=0 "
+      "ore=0,organics=0,equipment=0,colonists=0,slaves=0,weapons=0,drugs=0,"
+      "onplanet=FALSE "
       "WHERE ship_id={1} AND destroyed=FALSE";
     int64_t affected = 0;
     if (sql_build(db, lose_ship, sql, sizeof sql) != 0
@@ -445,7 +447,7 @@ int repo_ships_handle_destruction(db_t *db,
                                            db_bind_text(destruction_key)}, 5, &err))
       goto fail;
 
-    if (!db_tx_commit(db, &err))
+    if (own_transaction && !db_tx_commit(db, &err))
       { db_tx_rollback(db, NULL); return err.code ? err.code : ERR_DB_TX; }
     if (result_code_out) *result_code_out = 0;
     return 0;
@@ -453,8 +455,32 @@ int repo_ships_handle_destruction(db_t *db,
 fail:
     rc = err.code ? err.code : rc;
     if (res) db_res_finalize(res);
-    db_tx_rollback(db, NULL);
+    if (own_transaction) db_tx_rollback(db, NULL);
     return rc;
+}
+
+int repo_ships_handle_destruction(db_t *db, int64_t victim_pid,
+                                  int64_t victim_sid, int64_t killer_pid,
+                                  const char *cause, int64_t sector_id,
+                                  int64_t xp_loss_flat, int64_t xp_loss_percent,
+                                  int64_t max_per_day, int64_t big_sleep,
+                                  int64_t now_ts, int32_t *result_code_out)
+{
+  return repo_ships_handle_destruction_internal(db, victim_pid, victim_sid,
+      killer_pid, cause, sector_id, xp_loss_flat, xp_loss_percent,
+      max_per_day, big_sleep, now_ts, result_code_out, true);
+}
+
+int repo_ships_handle_destruction_in_transaction(db_t *db, int64_t victim_pid,
+                                  int64_t victim_sid, int64_t killer_pid,
+                                  const char *cause, int64_t sector_id,
+                                  int64_t xp_loss_flat, int64_t xp_loss_percent,
+                                  int64_t max_per_day, int64_t big_sleep,
+                                  int64_t now_ts, int32_t *result_code_out)
+{
+  return repo_ships_handle_destruction_internal(db, victim_pid, victim_sid,
+      killer_pid, cause, sector_id, xp_loss_flat, xp_loss_percent,
+      max_per_day, big_sleep, now_ts, result_code_out, false);
 }
 
 int repo_ships_rename_active(db_t *db, int32_t player_id, int32_t ship_id,

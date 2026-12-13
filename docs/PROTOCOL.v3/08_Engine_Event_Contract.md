@@ -23,6 +23,10 @@ Server inserts these when player actions occur. Engine consumes them.
 *   **`player.planet_transfer.v1`**: `{ player_id, planet_id, cargo_id, quantity, type }`
 *   **`player.attack_planet.v1`**: `{ planet_id, result, ship_loss, planet_loss }` — records defense combat only. A successful attack never changes planet ownership; the command response includes `captured: false` and `ownership_changed: false`.
 *   **`planet.claimed.v1`**: `{ planet_id, previous_owner_id, previous_owner_type, new_owner_id, new_owner_type, assets_preserved }` — emitted atomically with the explicit landed claim. Claiming changes only ownership metadata; the existing planet record and all surviving assets, population, allocations, production configuration, defenses, citadel and treasury remain with the planet and pass to its new owner. No event is emitted for a repeated idempotent claim by the same owner.
+*   **`planet.detonation.placed.v1`**: `{ detonation_id, planet_id, actor_player_id, detonates_at }` — emitted atomically with confirmed detonator placement, turn and inventory consumption.
+*   **`planet.detonation.disarmed.v1`**: `{ detonation_id, planet_id, actor_player_id, outcome: "disarmed", ships_destroyed: 0 }` — emitted atomically when a populated planet successfully disarms a due device.
+*   **`planet.destroyed.v1`**: `{ detonation_id, planet_id, actor_player_id, outcome: "destroyed", ships_destroyed }` — emitted atomically with planet asset destruction and COMBAT-01 recovery for every ship still landed there.
+*   **`planet.detonation.cancelled.v1`**: `{ detonation_id, planet_id, actor_player_id, outcome: "cancelled" }` — emitted if the target no longer exists or is Federation-protected at settlement.
 *   **`player.port_strike.v1`**: `{ player_id, port_id, damage_dealt }`
 *   **`player.illegal_act.v1`**: `{ player_id, sector_id, type, target_id }`
 *   **`npc.destroy.v1`**: `{ npc_id, destroyed_by, sector_id }`

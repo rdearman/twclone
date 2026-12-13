@@ -53,6 +53,9 @@ static const sysop_cfg_def_t k_sysop_allowed_config[] = {
     {"bank_alert_threshold_corp", CFG_INT64, "Corp bank alert threshold", CFG_OFF(bank_alert_threshold_corp)},
     {"planet_market.buy_order_expiry_seconds", CFG_INT, "Planet buy-order lifetime in seconds (60-604800)", CFG_OFF(planet_market_buy_order_expiry_seconds)},
     {"combat.photon_effect_duration_seconds", CFG_INT, "Photon sector/citadel suppression duration in seconds (1-86400)", CFG_OFF(photon_effect_duration_seconds)},
+    {"planet.detonation_fuse_seconds", CFG_INT, "Atomic Detonator fuse duration in seconds (1-86400)", CFG_OFF(planet_detonation_fuse_seconds)},
+    {"planet.detonation_disarm_percent", CFG_INT, "Populated planet Atomic Detonator disarm probability percent (0-100)", CFG_OFF(planet_detonation_disarm_percent)},
+    {"planet.detonation_alignment_penalty", CFG_INT, "Alignment lost after successful planetary destruction", CFG_OFF(planet_detonation_alignment_penalty)},
     {"combat.toll_credits_per_fighter", CFG_INT, "Credits demanded per hostile toll fighter (0-1000000)", CFG_OFF(toll_fighter_rate)},
     {"planet.slave_unrest_interval_days", CFG_INT64, "Slave unrest recurrence interval in game-days (approved default: 1)", CFG_OFF(planet_slave_unrest_interval_days)},
     {"planet.slave_unrest_stoppage_cycles", CFG_INT64, "Production cycles stopped per unrest event (approved default: 1)", CFG_OFF(planet_slave_unrest_stoppage_cycles)},
@@ -228,6 +231,21 @@ int cmd_sysop_config_set(client_ctx_t *ctx, json_t *root) {
             return 0;
         }
     }
+    if (strcmp(key, "planet.detonation_fuse_seconds") == 0
+        || strcmp(key, "planet.detonation_disarm_percent") == 0
+        || strcmp(key, "planet.detonation_alignment_penalty") == 0) {
+        char *end = NULL; errno = 0; long value = strtol(val_str, &end, 10);
+        long max_value = strcmp(key, "planet.detonation_disarm_percent") == 0
+          ? 100 : strcmp(key, "planet.detonation_alignment_penalty") == 0
+          ? 1000000 : 86400;
+        long min_value = strcmp(key, "planet.detonation_fuse_seconds") == 0 ? 1 : 0;
+        if (errno == ERANGE || end == val_str || *end != '\0'
+            || value < min_value || value > max_value) {
+            send_response_refused(ctx, root, 1407,
+                "Refused: detonation fuse must be 1-86400 seconds, disarm probability 0-100, and alignment penalty 0-1000000", NULL);
+            return 0;
+        }
+    }
     if (strcmp(key, "combat.toll_credits_per_fighter") == 0) {
         char *end = NULL;
         long rate = strtol(val_str, &end, 10);
@@ -283,6 +301,9 @@ int cmd_sysop_config_set(client_ctx_t *ctx, json_t *root) {
     // Capture old value for audit
     int old_planet_market_expiry = g_cfg.planet_market_buy_order_expiry_seconds;
     int old_photon_effect_duration = g_cfg.photon_effect_duration_seconds;
+    int old_detonation_fuse = g_cfg.planet_detonation_fuse_seconds;
+    int old_detonation_disarm = g_cfg.planet_detonation_disarm_percent;
+    int old_detonation_penalty = g_cfg.planet_detonation_alignment_penalty;
     int old_toll_fighter_rate = g_cfg.toll_fighter_rate;
     int old_shipyard_sale_factor = g_cfg.shipyard_sale_factor_bp;
     int64_t old_exchange_liquidity = g_cfg.galactic_exchange_liquidity_credits;
@@ -326,6 +347,12 @@ int cmd_sysop_config_set(client_ctx_t *ctx, json_t *root) {
             g_cfg.planet_market_buy_order_expiry_seconds = old_planet_market_expiry;
         if (strcmp(key, "combat.photon_effect_duration_seconds") == 0)
             g_cfg.photon_effect_duration_seconds = old_photon_effect_duration;
+        if (strcmp(key, "planet.detonation_fuse_seconds") == 0)
+            g_cfg.planet_detonation_fuse_seconds = old_detonation_fuse;
+        if (strcmp(key, "planet.detonation_disarm_percent") == 0)
+            g_cfg.planet_detonation_disarm_percent = old_detonation_disarm;
+        if (strcmp(key, "planet.detonation_alignment_penalty") == 0)
+            g_cfg.planet_detonation_alignment_penalty = old_detonation_penalty;
         if (strcmp(key, "combat.toll_credits_per_fighter") == 0)
             g_cfg.toll_fighter_rate = old_toll_fighter_rate;
         if (strcmp(key, "shipyard_sale_factor_bp") == 0)

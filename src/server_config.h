@@ -231,6 +231,9 @@ extern "C"
     int shipyard_tax_bp;
     int planet_market_buy_order_expiry_seconds;
     int photon_effect_duration_seconds;
+    int planet_detonation_fuse_seconds;
+    int planet_detonation_disarm_percent;
+    int planet_detonation_alignment_penalty;
     int toll_fighter_rate;
     /* Zero means unrest policy has not been configured; effects stay dormant. */
     int64_t planet_slave_unrest_interval_days;

@@ -664,6 +664,9 @@ func _build() -> void:
 func _render_snapshot(snapshot: Dictionary) -> void:
 	if not is_instance_valid(sector_view):
 		return
+	var ship_value: Variant = snapshot.get("ship", {})
+	if ship_value is Dictionary:
+		planet_workflow.set_detonator_count(ship_value.get("detonators", 0))
 	var sector: Dictionary = snapshot.get("sector", {})
 	var hud: Dictionary = snapshot.get("hud", {})
 	var freshness: Dictionary = snapshot.get("freshness", {})

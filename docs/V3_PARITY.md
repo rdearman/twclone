@@ -1,6 +1,6 @@
 # TWClone V3 parity and acceptance ledger
 
-**Current classification: 66 VERIFIED, 0 IMPLEMENTED_UNVERIFIED, 1 PARTIAL, 0 BLOCKED, 0 MISSING (67 parents).** `COMBAT-02` is PARTIAL because the original TradeWars planetary-destruction capability tracked by GitHub #470 is not implemented or specified in the V3 protocol. `PARITY-PHOTON-01` is VERIFIED under the approved TWClone V3 direct-target rules below; this project-specific behavior is not claimed as historical TradeWars parity.
+**Current classification: 67 VERIFIED, 0 IMPLEMENTED_UNVERIFIED, 0 PARTIAL, 0 BLOCKED, 0 MISSING (67 parents).** `COMBAT-02` is VERIFIED under the approved Atomic Detonator rules below. Two explicitly deferred planetary-combat behaviors remain documented limitations: conventional weapons cannot target colonists, and a carried detonator does not accidentally trigger. `PARITY-PHOTON-01` is VERIFIED under the approved TWClone V3 direct-target rules; this project-specific behavior is not claimed as historical TradeWars parity.
 
 The 228 clause rows below are the acceptance work queue. A parent is VERIFIED only when all mandatory clauses have sufficient evidence. Use `RUNTIME` evidence for executable behavior and `CONTRACT` evidence only for approved excluded scope or documentary constraints. Source inspection, command registration, or unit tests alone do not establish playable behavior.
 
@@ -8,10 +8,10 @@ Gameplay rules live in [`V3_GAMEPLAY_SPEC.md`](V3_GAMEPLAY_SPEC.md); wire contra
 
 ## Current regression checkpoint
 
-- Disposable PostgreSQL server regression: **177/177 suites accounted for**. The main 2,500-sector run executed 176 suites: 3,035 passed, 0 failed, 4 TLS cases skipped because TLS uses a separate listener. The dedicated TLS suite passed 4/4. Aggregate: **3,039 passed, 0 failed; no suite unexecuted**.
-- Python client: **840 passed**.
-- `tests.v2`: **299 passed, 2 skipped, 227 subtests passed**. The skips are documented in [`OPERATIONS.md`](OPERATIONS.md#beta-1-rc-verification-2026-12-12).
-- Godot 4.5.2: **106 passed, 0 failed, 8 live-server-only skips** (114 scripts accounted for).
+- Disposable PostgreSQL server regression: **179/179 suites accounted for**. The main 2,500-sector run executed 178 suites: 3,158 passed, 0 failed, and 4 TLS cases delegated to the dedicated listener. The TLS suite passed 4/4. Aggregate: **3,162 passed, 0 failed, 0 skipped; no suite unexecuted**.
+- Python client: **844 passed**.
+- `tests.v2`: **294 passed, 7 skipped, 227 subtests passed**.
+- Godot 4.5.2: **107 passed, 0 failed, 8 live-server-only skips** (115 scripts accounted for).
 - Build: `make -j4` succeeded after the approved rules changes.
 
 These are regression results, not proof of complete parity. Full-world NPC population suites require their BigBang fixture context; the general 500-sector test rig is not a substitute.
@@ -20,7 +20,7 @@ These are regression results, not proof of complete parity. Full-world NPC popul
 
 GitHub #491 is the V3 scope contract: full original TradeWars 2002 functional parity, excluding Federation and noncanonical expansions. Open canon defects #466, #467, #468, and #471 have executable coverage in the current RC regression: `suite_information_fog.json` (66/66), `suite_port_fixed_modes.json` (26/26), `suite_combat_sector_hazards.json` (58/58), and `suite_sector_environmental_hazards.json` (20/20). Open planet-defense reports #523 and #524 are also exercised by `suite_planet_landing_defense.json` (70/70), including response code 402, combat detail, persistence, and the equal-value SQL assertion. These reports are fixed in this local candidate; the remote issues remain open until the candidate is integrated and their owners close them.
 
-Open canon issue #470 identifies planetary destruction/bombardment as a required original-game capability. The current protocol and server do not implement it, and the approved V3 gameplay specification does not define its costs or resolution. The RC does not invent those rules. This is a tracked Beta 1 parity gap, so `COMBAT-02` is PARTIAL even though its existing landing/combat/claim clauses pass. The full-parity 67/67 claim is withdrawn until #470 is resolved.
+COMBAT-02's approved Atomic Detonator workflow passed the final database-backed restart acceptance (78 placement-phase cases and 45 restart/settlement cases), the Python workflow tests, and Godot's explicit-confirmation workflow. The completed 2,500-sector integration gate passed all 179 suites, including the separate TLS suite. Conventional-weapons colonist targeting and accidental detonation of devices carried aboard ships remain explicitly deferred beyond Beta 1.
 
 ## Approved rules verified in the current work batch
 
@@ -38,7 +38,7 @@ Open canon issue #470 identifies planetary destruction/bombardment as a required
 
 ## Current measures
 
-- Parent requirements: 67 (66 VERIFIED, 0 IMPLEMENTED_UNVERIFIED, 1 PARTIAL, 0 BLOCKED, 0 MISSING).
+- Parent requirements: 67 (67 VERIFIED, 0 IMPLEMENTED_UNVERIFIED, 0 PARTIAL, 0 BLOCKED, 0 MISSING).
 - Base acceptance clauses: 228. Clause evidence is tracked separately; further subclauses may clarify compound parent behavior but do not change the base-row count.
 
 ## Parent classifications
@@ -55,7 +55,7 @@ Open canon issue #470 identifies planetary destruction/bombardment as a required
 | `CFG-03` | VERIFIED |
 | `CFG-04` | VERIFIED |
 | `COMBAT-01` | VERIFIED |
-| `COMBAT-02` | PARTIAL |
+| `COMBAT-02` | VERIFIED |
 | `CORP-XFER-01` | VERIFIED |
 | `EXC-01` | VERIFIED |
 | `EXC-02` | VERIFIED |
@@ -259,7 +259,7 @@ Open canon issue #470 identifies planetary destruction/bombardment as a required
 | `COMBAT-02` | clause 1 | Landing, combat victory and explicit ownership claim are separate | VERIFIED | `suite_combat_advanced.json` exercises attack victory with ownership unchanged, then landing and an explicit `planet.claim`; `suite_planet_unpopulated_acquisition_prepare.json` verifies an undefended enemy-owned planet can be landed on and claimed without combat. Both execute against disposable PostgreSQL. Godot `planet_workflow_test.gd` (30 checks) covers landed personal/corporate claim choices and Earth exclusion; `planet_command_response_test.gd` (121 checks) validates authoritative claim receipts and rejects capture-shaped combat success. |
 | `COMBAT-02` | clause 2 | A claim transfers the existing planet with its treasury and all surviving assets intact | VERIFIED | `suite_planet_unpopulated_acquisition_prepare.json` (69/69) snapshots exact planetary commodity inventories, capacity/production settings, treasury, population and allocations, production remainders, citadel upgrades/construction, shields and defense inventory through personal and corporation ownership changes; rollback injection proves no partial owner/event/assets change. `suite_planet_unpopulated_acquisition_restart_verify.json` (8/8) rechecks the same planet row and assets after a serving-server restart. |
 | `COMBAT-02` | clause 3 | Ownership-derived access follows the new personal/corporation owner and the previous owner loses it | VERIFIED | The PostgreSQL claim suites verify personal-to-corporation, corporation-to-personal and corporation-to-corporation claims; the new corporate owner retains `planet.info` access after launching, while former personal/corporate owners receive the established access denial. The claim transaction synchronizes the legacy citadel personal-owner display field (new player ID or NULL for a corporation) without changing citadel assets. |
-| `COMBAT-02` | clause 4 | Canonical planetary destruction/bombardment is available under defined conditions, with ownership and planetary assets settled consistently | PARTIAL | GitHub #491 includes original-game functional parity; open canonical issue #470 records the missing planetary destruction capability. No matching public command/protocol behavior is implemented in this RC. The current approved V3 specification does not define costs or resolution, so behavior is deliberately not inferred. Resolve the canonical rules, implement, and add persistence/cleanup acceptance before promoting the parent. |
+| `COMBAT-02` | clause 4 | Explicit Atomic Detonator destruction, configurable disarm/fuse/penalty, complete asset settlement, ship recovery, restart replay and idempotency | VERIFIED | `suite_planet_detonation_restart_prepare.json` and `suite_planet_detonation_restart_verify.json` passed 78/78 and 45/45 expanded cases on disposable PostgreSQL across a serving-server restart. They cover confirmation and landing, exact turn/device debit, configured fuse/probability/penalty, populated disarm boundaries, unpopulated destruction, construction cancellation, complete asset destruction, landed-ship COMBAT-01 recovery, launch escape, Earth/FedSpace refusal, MSL eligibility, placement and settlement rollback, concurrent retries/schedulers, and durable event/idempotency state. Python `test_planet_workflows.py::test_atomic_detonator_*` and Godot `planet_detonation_workflow_test.gd` (8 checks) verify both client workflows. Integrated regression: 179/179 suites, 3,162 passed, 0 failed, 0 skipped including TLS. |
 | `INS-01` | clause 1 | Only ship hulls may be insured | VERIFIED | `suite_economy_insurance.json` passed 22/22 and refused `subject_type=cargo`; `suite_combat_and_crime.json` confirms ordinary-player purchase/list for the player's actual ship. Python/Godot menu regression dispatches only the documented `ship` subject. |
 | `INS-01` | clause 2 | Coverage is hull replacement only | VERIFIED | Actual destruction in `suite_combat_and_crime.json` paid the configured policy settlement, capped against the shiptype hull basecost. No cargo or equipment value was included. |
 | `INS-01` | clause 3 | qualifying destruction payout is guaranteed to the player's bank | VERIFIED | Same suite verified bank credit from an empty insurer fund, with durable paid claims and explicit guarantee ledger source. |

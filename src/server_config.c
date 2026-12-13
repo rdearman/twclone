@@ -96,6 +96,9 @@ config_set_defaults (void)
   g_cfg.shipyard_tax_bp = 1000;
   g_cfg.planet_market_buy_order_expiry_seconds = 86400;
   g_cfg.photon_effect_duration_seconds = 600;
+  g_cfg.planet_detonation_fuse_seconds = 60;
+  g_cfg.planet_detonation_disarm_percent = 25;
+  g_cfg.planet_detonation_alignment_penalty = 50;
   g_cfg.toll_fighter_rate = 1;
   g_cfg.illegal_allowed_neutral = 1;
   g_cfg.illegal_min_experience = 400;
@@ -705,6 +708,33 @@ apply_db (db_t *db)
                 g_cfg.photon_effect_duration_seconds = duration;
               else
                 LOGW ("[config] Invalid photon effect duration; using 600 seconds.");
+            }
+          else if (strcmp (key, "planet.detonation_fuse_seconds") == 0)
+            {
+              int seconds = 60;
+              cfg_parse_int (val, type, &seconds);
+              if (seconds >= 1 && seconds <= 86400)
+                g_cfg.planet_detonation_fuse_seconds = seconds;
+              else
+                LOGW ("[config] Invalid planet detonation fuse; using 60 seconds.");
+            }
+          else if (strcmp (key, "planet.detonation_disarm_percent") == 0)
+            {
+              int percent = 25;
+              cfg_parse_int (val, type, &percent);
+              if (percent >= 0 && percent <= 100)
+                g_cfg.planet_detonation_disarm_percent = percent;
+              else
+                LOGW ("[config] Invalid planet disarm probability; using 25 percent.");
+            }
+          else if (strcmp (key, "planet.detonation_alignment_penalty") == 0)
+            {
+              int penalty = 50;
+              cfg_parse_int (val, type, &penalty);
+              if (penalty >= 0 && penalty <= 1000000)
+                g_cfg.planet_detonation_alignment_penalty = penalty;
+              else
+                LOGW ("[config] Invalid planet detonation alignment penalty; using 50.");
             }
 	  else if (strcmp (key, "combat.toll_credits_per_fighter") == 0)
 	    {

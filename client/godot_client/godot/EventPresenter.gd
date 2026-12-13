@@ -26,6 +26,18 @@ static func notification_for(event: Dictionary) -> String:
 		if planet_id is int and planet_id > 0 and owner_type in ["player", "corp", "corporation"]:
 			return "Planet claimed · planet %d · ownership transferred to %s" % [planet_id, "corporation" if owner_type in ["corp", "corporation"] else "player"]
 		return ""
+	if event_type == "planet.detonation.placed.v1":
+		var planet_id: Variant = data.get("planet_id", null)
+		var due: Variant = data.get("detonates_at", null)
+		if planet_id is int and planet_id > 0 and due is int:
+			return "Atomic Detonator placed · planet %d · detonation scheduled" % planet_id
+		return ""
+	if event_type == "planet.detonation.disarmed.v1":
+		var planet_id: Variant = data.get("planet_id", null)
+		return "Atomic Detonator disarmed · planet %d survives" % planet_id if planet_id is int and planet_id > 0 else ""
+	if event_type == "planet.destroyed.v1":
+		var planet_id: Variant = data.get("planet_id", null)
+		return "Planet destroyed · planet %d and its remaining assets were lost" % planet_id if planet_id is int and planet_id > 0 else ""
 	if event_type == "combat.photon_ship_disabled.v1":
 		var ship_id: Variant = data.get("ship_id", null)
 		var disabled_until: Variant = data.get("disabled_until", null)

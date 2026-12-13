@@ -146,6 +146,16 @@ twice for one destruction. Policies are applied in policy-ID order if several
 cover a hull. Insurer insolvency does not delay a qualifying payout. Selling an
 insured ship ends that ship's policy without refund.
 
+### Atomic Detonator destruction
+
+Planet destruction is an explicitly confirmed, separate operation after legal
+landing: `planet.detonate`. It is not an effect of winning `combat.attack_planet`
+or of landing, and it does not depend on planet ownership. The detonation,
+disarm, asset-removal and landed-ship recovery contract is defined in Protocol
+24. Every ship destroyed by the explosion uses the COMBAT-01 settlement above.
+Conventional-weapons colonist attacks and accidental detonation of carried
+devices are deferred beyond Beta 1.
+
 ### Planet defenses and ownership
 
 `combat.attack_planet` only resolves planetary defenses and combat losses.

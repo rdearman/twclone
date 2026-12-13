@@ -16,6 +16,14 @@ int repo_ships_handle_destruction(db_t *db,
                                   int64_t big_sleep,
                                   int64_t now_ts,
                                   int32_t *result_code_out);
+/* Same COMBAT-01 recovery settlement, inside a caller-owned transaction. */
+int repo_ships_handle_destruction_in_transaction(db_t *db,
+                                  int64_t victim_pid, int64_t victim_sid,
+                                  int64_t killer_pid, const char *cause,
+                                  int64_t sector_id, int64_t xp_loss_flat,
+                                  int64_t xp_loss_percent, int64_t max_per_day,
+                                  int64_t big_sleep, int64_t now_ts,
+                                  int32_t *result_code_out);
 
 int repo_ships_get_active_id(db_t *db, int32_t player_id, int32_t *ship_id_out);
 /* Lock the player row and return its current active ship within a transaction. */

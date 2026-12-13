@@ -4,6 +4,7 @@
 #include "repo_corporation.h"
 #include "repo_cargo.h"
 #include "repo_ships.h"
+#include "repo_cmd.h"
 #include "repo_ports.h"
 #include "db/sql_driver.h"
 #include <string.h>
@@ -1233,6 +1234,207 @@ int db_planets_destroy(db_t *db, int player_id, int planet_id) {
         return err.code ? err.code : ERR_DB_TX;
     }
     return 0;
+}
+
+/* Each due detonator is settled in one transaction. The precomputed disarm
+ * roll and policy snapshot make retries and restarts deterministic. */
+int db_planet_detonations_resolve_due(db_t *db, int64_t now_s,
+                                      int64_t xp_loss_flat,
+                                      int64_t xp_loss_percent,
+                                      int64_t max_per_day,
+                                      int64_t big_sleep)
+{
+    if (!db || now_s <= 0) return ERR_INVALID_ARG;
+    int settled = 0;
+    for (int n = 0; n < 32; ++n) {
+        db_error_t err = {0};
+        db_res_t *res = NULL;
+        if (!db_tx_begin(db, DB_TX_IMMEDIATE, &err))
+            return err.code ? err.code : ERR_DB_TX;
+        const char *due_sql =
+          "SELECT detonation_id,actor_player_id,planet_id,sector_id,"
+          "disarm_roll,disarm_percent,alignment_penalty FROM planet_detonations "
+          "WHERE status='pending' AND detonates_at<={1} ORDER BY detonates_at,"
+          "detonation_id LIMIT 1 FOR UPDATE SKIP LOCKED";
+        char sql[2048];
+        if (sql_build(db, due_sql, sql, sizeof sql) != 0
+            || !db_query(db, sql, (db_bind_t[]){db_bind_i64(now_s)}, 1,
+                         &res, &err)) {
+            if (res) db_res_finalize(res);
+            db_tx_rollback(db, NULL);
+            return err.code ? err.code : ERR_DB_QUERY_FAILED;
+        }
+        if (!db_res_step(res, &err)) {
+            db_res_finalize(res);
+            db_tx_rollback(db, NULL);
+            if (err.code) return err.code;
+            return settled;
+        }
+        int64_t det_id = db_res_col_i64(res, 0, &err);
+        int actor_id = db_res_col_i32(res, 1, &err);
+        int planet_id = db_res_col_i32(res, 2, &err);
+        int sector_id = db_res_col_i32(res, 3, &err);
+        int roll = db_res_col_i32(res, 4, &err);
+        int disarm_percent = db_res_col_i32(res, 5, &err);
+        int alignment_penalty = db_res_col_i32(res, 6, &err);
+        db_res_finalize(res); res = NULL;
+        if (err.code || det_id <= 0 || actor_id <= 0 || planet_id <= 0) {
+            db_tx_rollback(db, NULL);
+            return err.code ? err.code : ERR_DB_CONSTRAINT;
+        }
+
+        /* Match landing/claim lock order: landed player rows, then planet. */
+        const char *players_sql =
+          "SELECT p.player_id,p.ship_id,s.sector_id FROM players p "
+          "JOIN ships s ON s.ship_id=p.ship_id WHERE p.lastplanet={1} "
+          "AND s.onplanet=TRUE AND COALESCE(s.destroyed,FALSE)=FALSE "
+          "ORDER BY p.player_id FOR UPDATE OF p,s";
+        if (sql_build(db, players_sql, sql, sizeof sql) != 0
+            || !db_query(db, sql, (db_bind_t[]){db_bind_i32(planet_id)}, 1,
+                         &res, &err)) {
+            db_tx_rollback(db, NULL);
+            return err.code ? err.code : ERR_DB_QUERY_FAILED;
+        }
+        typedef struct { int player_id, ship_id, sector_id; } landed_t;
+        landed_t *landed = NULL; size_t count = 0, capacity = 0;
+        while (db_res_step(res, &err)) {
+            if (count == capacity) {
+                size_t next = capacity ? capacity * 2 : 4;
+                landed_t *grown = realloc(landed, next * sizeof *landed);
+                if (!grown) { err.code = ERR_DB_EXEC_FAILED; break; }
+                landed = grown; capacity = next;
+            }
+            landed[count].player_id = db_res_col_i32(res, 0, &err);
+            landed[count].ship_id = db_res_col_i32(res, 1, &err);
+            landed[count].sector_id = db_res_col_i32(res, 2, &err);
+            if (err.code) break;
+            count++;
+        }
+        db_res_finalize(res); res = NULL;
+        if (err.code) { free(landed); db_tx_rollback(db, NULL); return err.code; }
+
+        const char *planet_sql =
+          "SELECT p.sector_id,(p.sector_id BETWEEN 1 AND 10),"
+          "(COALESCE(p.population,0)+COALESCE(p.colonists_ore,0)+"
+          "COALESCE(p.colonists_org,0)+COALESCE(p.colonists_eq,0)+"
+          "COALESCE(p.colonists_mil,0)+COALESCE(p.colonists_weapons,0)+"
+          "COALESCE(p.colonists_unassigned,0))>0 FROM planets p "
+          "WHERE p.planet_id={1} FOR UPDATE OF p";
+        if (sql_build(db, planet_sql, sql, sizeof sql) != 0
+            || !db_query(db, sql, (db_bind_t[]){db_bind_i32(planet_id)}, 1,
+                         &res, &err)) {
+            free(landed); db_tx_rollback(db, NULL);
+            return err.code ? err.code : ERR_DB_QUERY_FAILED;
+        }
+        bool planet_exists = db_res_step(res, &err);
+        bool populated = false;
+        bool fedspace = false;
+        if (planet_exists) {
+            sector_id = db_res_col_i32(res, 0, &err);
+            fedspace = db_res_col_bool(res, 1, &err);
+            populated = db_res_col_bool(res, 2, &err);
+        }
+        db_res_finalize(res); res = NULL;
+        if (err.code) { free(landed); db_tx_rollback(db, NULL); return err.code; }
+
+        bool disarmed = planet_exists && populated && roll < disarm_percent;
+        bool federation_protected = planet_exists && fedspace;
+        char outcome[24] = "cancelled";
+        if (federation_protected) {
+            const char *cancel = "UPDATE planet_detonations SET status='cancelled',resolved_at={1},outcome='federation_protected' WHERE detonation_id={2} AND status='pending'";
+            if (sql_build(db, cancel, sql, sizeof sql) != 0
+                || !db_exec(db, sql, (db_bind_t[]){db_bind_i64(now_s),db_bind_i64(det_id)}, 2, &err))
+                goto detonation_fail;
+        } else if (!planet_exists) {
+            const char *cancel = "UPDATE planet_detonations SET status='cancelled',resolved_at={1},outcome='planet_missing' WHERE detonation_id={2} AND status='pending'";
+            if (sql_build(db, cancel, sql, sizeof sql) != 0
+                || !db_exec(db, sql, (db_bind_t[]){db_bind_i64(now_s),db_bind_i64(det_id)}, 2, &err))
+                goto detonation_fail;
+        } else if (disarmed) {
+            snprintf(outcome, sizeof outcome, "disarmed");
+            const char *disarm = "UPDATE planet_detonations SET status='disarmed',resolved_at={1},outcome='disarmed' WHERE detonation_id={2} AND status='pending'";
+            if (sql_build(db, disarm, sql, sizeof sql) != 0
+                || !db_exec(db, sql, (db_bind_t[]){db_bind_i64(now_s),db_bind_i64(det_id)}, 2, &err))
+                goto detonation_fail;
+        } else {
+            snprintf(outcome, sizeof outcome, "destroyed");
+            for (size_t i = 0; i < count; ++i) {
+                int32_t result = -1;
+                int rc = repo_ships_handle_destruction_in_transaction(db,
+                    landed[i].player_id, landed[i].ship_id, actor_id,
+                    "planetary detonation", landed[i].sector_id,
+                    xp_loss_flat, xp_loss_percent, max_per_day, big_sleep,
+                    now_s, &result);
+                if (rc != 0 || result != 0) {
+                    err.code = rc ? rc : ERR_DB_EXEC_FAILED;
+                    goto detonation_fail;
+                }
+            }
+            const char *cancel_build =
+              "UPDATE planet_port_constructions SET status='cancelled' "
+              "WHERE planet_id={1} AND status='building'";
+            if (sql_build(db, cancel_build, sql, sizeof sql) != 0
+                || !db_exec(db, sql, (db_bind_t[]){db_bind_i32(planet_id)}, 1, &err))
+                goto detonation_fail;
+            const char *cancel_orders =
+              "UPDATE commodity_orders SET status='cancelled',"
+              "cancellation_reason='planet destroyed' WHERE location_type='planet' "
+              "AND location_id={1} AND status='open'";
+            if (sql_build(db, cancel_orders, sql, sizeof sql) != 0
+                || !db_exec(db, sql, (db_bind_t[]){db_bind_i32(planet_id)}, 1, &err))
+                goto detonation_fail;
+            const char *clear_goods = "DELETE FROM planet_goods WHERE planet_id={1}";
+            const char *clear_stock = "DELETE FROM entity_stock WHERE entity_type='planet' AND entity_id={1}";
+            const char *remove_planet = "DELETE FROM planets WHERE planet_id={1}";
+            const char *destroy_update = "UPDATE planet_detonations SET status='destroyed',resolved_at={1},outcome='destroyed' WHERE detonation_id={2} AND status='pending'";
+            const char *queries[] = {clear_goods, clear_stock, remove_planet};
+            for (size_t i=0;i<sizeof queries/sizeof queries[0];++i)
+                if (sql_build(db, queries[i], sql, sizeof sql) != 0
+                    || !db_exec(db, sql, (db_bind_t[]){db_bind_i32(planet_id)}, 1, &err))
+                    goto detonation_fail;
+            if (sql_build(db, destroy_update, sql, sizeof sql) != 0
+                || !db_exec(db, sql, (db_bind_t[]){db_bind_i64(now_s),db_bind_i64(det_id)}, 2, &err))
+                goto detonation_fail;
+            const char *align_sql = "UPDATE players SET alignment=alignment-{1} WHERE player_id={2}";
+            if (sql_build(db, align_sql, sql, sizeof sql) != 0
+                || !db_exec(db, sql, (db_bind_t[]){db_bind_i32(alignment_penalty),db_bind_i32(actor_id)}, 2, &err))
+                goto detonation_fail;
+        }
+        {
+            json_t *payload = json_pack("{s:I,s:i,s:i,s:s,s:i}",
+                "detonation_id", (json_int_t)det_id, "planet_id", planet_id,
+                "actor_player_id", actor_id, "outcome", outcome,
+                "ships_destroyed", (int)(planet_exists && !disarmed && !federation_protected ? count : 0));
+            char *serialized = payload ? json_dumps(payload, JSON_COMPACT) : NULL;
+            json_decref(payload);
+            if (!serialized) { err.code = ERR_DB_EXEC_FAILED; goto detonation_fail; }
+            const char *event_sql =
+              "INSERT INTO engine_events(ts,type,actor_player_id,sector_id,payload,idem_key) "
+              "VALUES({1},{2},{3},{4},{5},{6}) ON CONFLICT(idem_key) DO NOTHING";
+            char idem[96]; snprintf(idem, sizeof idem, "planet-detonation:%lld", (long long)det_id);
+            int event_ok = sql_build(db, event_sql, sql, sizeof sql) == 0
+              && db_exec(db, sql, (db_bind_t[]){db_bind_timestamp_text(now_s),
+                    db_bind_text(disarmed ? "planet.detonation.disarmed.v1" :
+                                  planet_exists && !federation_protected ? "planet.destroyed.v1" : "planet.detonation.cancelled.v1"),
+                    db_bind_i32(actor_id), db_bind_i32(sector_id),
+                    db_bind_text(serialized), db_bind_text(idem)}, 6, &err);
+            free(serialized);
+            if (!event_ok) goto detonation_fail;
+        }
+        free(landed);
+        if (!db_tx_commit(db, &err)) {
+            db_tx_rollback(db, NULL);
+            return err.code ? err.code : ERR_DB_TX;
+        }
+        settled++;
+        continue;
+
+detonation_fail:
+        free(landed);
+        db_tx_rollback(db, NULL);
+        return err.code ? err.code : ERR_DB_EXEC_FAILED;
+    }
+    return settled;
 }
 
 int db_planets_insert_buy_order(db_t *db, int player_id, int planet_id,

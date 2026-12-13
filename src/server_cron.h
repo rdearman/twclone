@@ -37,6 +37,7 @@ int h_daily_corp_tax (db_t * db, int64_t now_s);
 int h_dividend_payout (db_t * db, int64_t now_s);
 int h_citadel_construction_reap (db_t * db, int64_t now_s);
 int h_market_state_decay (db_t * db, int64_t now_s);
+int h_planet_detonation_resolution (db_t *db, int64_t now_s);
 
 int cron_register_builtins (void);
 

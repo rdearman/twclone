@@ -1368,6 +1368,241 @@ resolve_landing_fighter_defense (db_t *db, client_ctx_t *ctx, int planet_id,
 }
 
 int
+cmd_planet_detonate (client_ctx_t *ctx, json_t *root)
+{
+  if (!require_auth (ctx, root)) return 0;
+  db_t *db = game_db_get_handle ();
+  json_t *data = json_object_get (root, "data");
+  json_t *j_planet = json_object_get (data, "planet_id");
+  json_t *j_confirm = json_object_get (data, "confirm");
+  const char *request_id = json_string_value (json_object_get (root, "id"));
+  if (!db || !json_is_integer (j_planet) || json_integer_value (j_planet) <= 0
+      || !json_is_true (j_confirm) || !request_id || !*request_id
+      || strlen (request_id) > 128)
+    {
+      send_response_error (ctx, root, ERR_INVALID_ARG,
+          "planet_id, confirm=true and a request id are required.");
+      return 0;
+    }
+  int planet_id = (int) json_integer_value (j_planet);
+  db_error_t err = {0};
+  if (!db_tx_begin (db, DB_TX_IMMEDIATE, &err))
+    {
+      send_response_error (ctx, root, ERR_DB, "Could not begin detonation placement.");
+      return 0;
+    }
+  char sql[1024]; db_res_t *res = NULL;
+  /* Serializing on the player's row makes same-key retries deterministic. */
+  if (!db_query (db, "SELECT player_id FROM players WHERE player_id={1} FOR UPDATE",
+      (db_bind_t[]){db_bind_i32 (ctx->player_id)}, 1, &res, &err)
+      || !db_res_step (res, &err))
+    {
+      if (res) db_res_finalize (res);
+      db_tx_rollback (db, NULL);
+      send_response_error (ctx, root, ERR_DB, "Could not lock player state.");
+      return 0;
+    }
+  db_res_finalize (res); res = NULL;
+  const char *prior_sql = "SELECT detonation_id,planet_id,placed_at,detonates_at,detonators_remaining FROM planet_detonations WHERE actor_player_id={1} AND request_id={2} FOR UPDATE";
+  if (sql_build (db, prior_sql, sql, sizeof sql) != 0
+      || !db_query (db, sql, (db_bind_t[]){db_bind_i32 (ctx->player_id),
+                   db_bind_text ((char *)request_id)}, 2, &res, &err))
+    {
+      if (res) db_res_finalize (res);
+      db_tx_rollback (db, NULL);
+      send_response_error (ctx, root, ERR_DB, "Could not check detonation retry.");
+      return 0;
+    }
+  if (db_res_step (res, &err))
+    {
+      int64_t prior_id = db_res_col_i64 (res, 0, &err);
+      int prior_planet = db_res_col_i32 (res, 1, &err);
+      int64_t placed_at = db_res_col_i64 (res, 2, &err);
+      int64_t due = db_res_col_i64 (res, 3, &err);
+      int remaining = db_res_col_i32 (res, 4, &err);
+      db_res_finalize (res); res = NULL;
+      db_tx_rollback (db, NULL);
+      if (err.code || prior_planet != planet_id)
+        send_response_error (ctx, root, ERR_INVALID_ARG,
+                             "Request id was already used for another planet.");
+      else
+        {
+          json_t *response = json_pack ("{s:I,s:i,s:s,s:I,s:i,s:i,s:b}",
+              "detonation_id", (json_int_t)prior_id, "planet_id", prior_planet,
+              "status", "pending", "detonates_at", (json_int_t)due,
+              "fuse_seconds", (int)(due - placed_at),
+              "detonators_remaining", remaining,
+              "idempotent_retry", 1);
+          send_response_ok_take (ctx, root, "planet.detonation.placed_v1",
+                                 &response);
+        }
+      return 0;
+    }
+  db_res_finalize (res); res = NULL;
+  if (err.code) {
+    db_tx_rollback (db, NULL);
+    send_response_error (ctx, root, ERR_DB, "Could not check detonation retry.");
+    return 0;
+  }
+
+  const char *state_sql =
+    "SELECT COALESCE(p.lastplanet,0),s.onplanet,COALESCE(s.detonators,0),"
+    "COALESCE(s.sector_id,0) FROM players p JOIN ships s ON s.ship_id=p.ship_id "
+    "WHERE p.player_id={1} AND s.destroyed=FALSE FOR UPDATE OF p,s";
+  if (sql_build (db, state_sql, sql, sizeof sql) != 0
+      || !db_query (db, sql, (db_bind_t[]){db_bind_i32 (ctx->player_id)}, 1,
+                    &res, &err) || !db_res_step (res, &err))
+    {
+      if (res) db_res_finalize (res);
+      db_tx_rollback (db, NULL);
+      send_response_error (ctx, root, ERR_SHIP_NOT_FOUND,
+                           "An active ship is required to place an Atomic Detonator.");
+      return 0;
+    }
+  int landed_planet = db_res_col_i32 (res, 0, &err);
+  bool onplanet = db_res_col_bool (res, 1, &err);
+  int detonators = db_res_col_i32 (res, 2, &err);
+  int ship_sector = db_res_col_i32 (res, 3, &err);
+  int ship_id = h_get_active_ship_id (db, ctx->player_id);
+  db_res_finalize (res); res = NULL;
+  if (err.code || ship_id <= 0 || !onplanet || landed_planet != planet_id
+      || detonators <= 0)
+    {
+      db_tx_rollback (db, NULL);
+      send_response_refused (ctx, root, ERR_PERMISSION_DENIED,
+          detonators <= 0 ? "Your active ship has no Atomic Detonators."
+                          : "You must be landed on this planet with an Atomic Detonator.", NULL);
+      return 0;
+    }
+  const char *planet_state_sql =
+    "SELECT p.sector_id,(p.sector_id BETWEEN 1 AND 10) FROM planets p "
+    "WHERE p.planet_id={1} FOR UPDATE OF p";
+  if (sql_build (db, planet_state_sql, sql, sizeof sql) != 0
+      || !db_query (db, sql, (db_bind_t[]){db_bind_i32 (planet_id)}, 1,
+                    &res, &err) || !db_res_step (res, &err))
+    {
+      if (res) db_res_finalize (res);
+      db_tx_rollback (db, NULL);
+      send_response_error (ctx, root, ERR_NOT_FOUND, "Planet not found.");
+      return 0;
+    }
+  int planet_sector = db_res_col_i32 (res, 0, &err);
+  bool federation_protected = db_res_col_bool (res, 1, &err);
+  db_res_finalize (res); res = NULL;
+  if (err.code || planet_sector != ship_sector)
+    {
+      db_tx_rollback (db, NULL);
+      send_response_refused (ctx, root, ERR_PERMISSION_DENIED,
+          "You must be landed in the planet's current sector to place an Atomic Detonator.", NULL);
+      return 0;
+    }
+  if (h_planet_is_terra (db, planet_id))
+    {
+      db_tx_rollback (db, NULL);
+      send_response_refused (ctx, root, ERR_PERMISSION_DENIED,
+          "Earth is indestructible; an Atomic Detonator cannot be placed there.", NULL);
+      return 0;
+    }
+  if (federation_protected)
+    {
+      db_tx_rollback (db, NULL);
+      int prior_sector = ctx->sector_id;
+      ctx->sector_id = planet_sector;
+      int enforcement_rc = fedspace_enforce_no_aggression_hard (ctx, ship_id,
+          ctx->player_id, "planet.detonate");
+      ctx->sector_id = prior_sector;
+      if (enforcement_rc == 1)
+        send_response_refused_steal (ctx, root, ERR_PERMISSION_DENIED,
+            "Captain Z intervenes: aggression in FedSpace is forbidden.", NULL);
+      else if (enforcement_rc < 0)
+        send_response_error (ctx, root, -enforcement_rc,
+            "Captain Z enforcement failed; no Atomic Detonator was placed.");
+      else
+        send_response_refused (ctx, root, ERR_PERMISSION_DENIED,
+            "Atomic Detonators cannot be placed in Federation-protected space.", NULL);
+      return 0;
+    }
+  int64_t now_s = (int64_t) time (NULL);
+  int fuse = g_cfg.planet_detonation_fuse_seconds;
+  int disarm_percent = g_cfg.planet_detonation_disarm_percent;
+  int alignment_penalty = g_cfg.planet_detonation_alignment_penalty;
+  if (fuse < 1 || fuse > 86400 || disarm_percent < 0 || disarm_percent > 100
+      || alignment_penalty < 0 || now_s > INT64_MAX - fuse)
+    {
+      db_tx_rollback (db, NULL);
+      send_response_error (ctx, root, ERR_SERVER_ERROR,
+                           "Atomic Detonator configuration is invalid.");
+      return 0;
+    }
+  TurnConsumeResult turn = h_consume_player_turn (db, ctx, 1);
+  if (turn != TURN_CONSUME_SUCCESS) {
+      db_tx_rollback (db, NULL);
+      return handle_turn_consumption_error (ctx, turn, "planet.detonate", root, NULL);
+    }
+  int64_t rows = 0;
+  const char *consume_sql = "UPDATE ships SET detonators=detonators-1 WHERE ship_id={1} AND onplanet=TRUE AND destroyed=FALSE AND detonators>0";
+  if (sql_build (db, consume_sql, sql, sizeof sql) != 0
+      || !db_exec_rows_affected (db, sql, (db_bind_t[]){db_bind_i32 (ship_id)},
+                                  1, &rows, &err) || rows != 1) {
+      db_tx_rollback (db, NULL);
+      send_response_refused (ctx, root, ERR_PERMISSION_DENIED,
+                             "The Atomic Detonator is no longer available.", NULL);
+      return 0;
+    }
+  int roll = get_random_int (0, 99);
+  int64_t detonation_id = 0;
+  const char *insert_sql =
+    "INSERT INTO planet_detonations(request_id,actor_player_id,planet_id,"
+    "placement_ship_id,sector_id,placed_at,detonates_at,detonators_remaining,disarm_roll,"
+    "disarm_percent,alignment_penalty,status) VALUES({1},{2},{3},{4},{5},{6},"
+    "{7},{8},{9},{10},{11},'pending')";
+  if (sql_build (db, insert_sql, sql, sizeof sql) != 0
+      || !db_exec_insert_id (db, sql,
+          (db_bind_t[]){db_bind_text ((char *)request_id),db_bind_i32 (ctx->player_id),
+            db_bind_i32 (planet_id),db_bind_i32 (ship_id),db_bind_i32 (planet_sector),
+            db_bind_i64 (now_s),db_bind_i64 (now_s + fuse),
+            db_bind_i32 (detonators - 1), db_bind_i32 (roll),
+            db_bind_i32 (disarm_percent),db_bind_i32 (alignment_penalty)},
+          11, "detonation_id", &detonation_id, &err) || detonation_id <= 0) {
+      db_tx_rollback (db, NULL);
+      send_response_error (ctx, root, ERR_DB,
+                           "Detonator placement was not saved.");
+      return 0;
+    }
+  json_t *event = json_pack ("{s:I,s:i,s:i,s:I}", "detonation_id",
+      (json_int_t)detonation_id, "planet_id", planet_id,
+      "actor_player_id", ctx->player_id, "detonates_at", (json_int_t)(now_s+fuse));
+  char *event_json = event ? json_dumps (event, JSON_COMPACT) : NULL;
+  json_decref (event);
+  char idem[96]; snprintf (idem, sizeof idem, "planet-detonation-placed:%lld",
+                           (long long)detonation_id);
+  const char *event_sql = "INSERT INTO engine_events(ts,type,actor_player_id,sector_id,payload,idem_key) VALUES({1},'planet.detonation.placed.v1',{2},{3},{4},{5})";
+  if (!event_json || sql_build (db, event_sql, sql, sizeof sql) != 0
+      || !db_exec (db, sql, (db_bind_t[]){db_bind_timestamp_text (now_s),
+          db_bind_i32 (ctx->player_id), db_bind_i32 (planet_sector),
+          db_bind_text (event_json ? event_json : "{}"),db_bind_text (idem)}, 5, &err)) {
+      free (event_json); db_tx_rollback (db, NULL);
+      send_response_error (ctx, root, ERR_DB,
+                           "Detonator placement event could not be recorded.");
+      return 0;
+    }
+  free (event_json);
+  if (!db_tx_commit (db, &err)) {
+      db_tx_rollback (db, NULL);
+      send_response_error (ctx, root, ERR_DB,
+                           "Detonator placement could not be committed.");
+      return 0;
+    }
+  json_t *response = json_pack ("{s:I,s:i,s:s,s:I,s:i,s:i,s:b}",
+      "detonation_id", (json_int_t)detonation_id, "planet_id", planet_id,
+      "status", "pending", "detonates_at", (json_int_t)(now_s+fuse),
+      "fuse_seconds", fuse, "detonators_remaining", detonators-1,
+      "idempotent_retry", 0);
+  send_response_ok_take (ctx, root, "planet.detonation.placed_v1", &response);
+  return 0;
+}
+
+int
 cmd_planet_land (client_ctx_t *ctx, json_t *root)
 {
   if (ctx->player_id == 0)

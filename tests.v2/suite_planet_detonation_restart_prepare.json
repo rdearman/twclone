@@ -1,0 +1,771 @@
+{
+  "name": "Atomic Detonator placement, idempotency and restart preparation",
+  "version": "2.0.0",
+  "tests": [
+    {
+      "name": "Bootstrap QA administrator",
+      "setup": "macro_bootstrap_admin"
+    },
+    {
+      "name": "Create populated-planet placer",
+      "setup": "macro_auth_user",
+      "username": "det_disarm",
+      "password": "qa-password"
+    },
+    {
+      "name": "Create destruction initiator",
+      "setup": "macro_auth_user",
+      "username": "det_bomber",
+      "password": "qa-password"
+    },
+    {
+      "name": "Create second landed ship",
+      "setup": "macro_auth_user",
+      "username": "det_witness",
+      "password": "qa-password"
+    },
+    {
+      "name": "Create escape-before-detonation player",
+      "setup": "macro_auth_user",
+      "username": "det_escape",
+      "password": "qa-password"
+    },
+    {
+      "name": "Create rollback player",
+      "setup": "macro_auth_user",
+      "username": "det_rollback",
+      "password": "qa-password"
+    },
+    {
+      "name": "Create populated planet destruction player",
+      "setup": "macro_auth_user",
+      "username": "det_pop_destroy",
+      "password": "qa-password"
+    },
+    {
+      "name": "Create Federation aggression test player",
+      "setup": "macro_auth_user",
+      "username": "det_fed",
+      "password": "qa-password"
+    },
+    {
+      "name": "Enable deterministic scheduler in disposable database (1/2)",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "INSERT INTO config(key,value,type) VALUES('test.deterministic_scheduler_enabled','1','int') ON CONFLICT(key) DO UPDATE SET value='1',type='int';"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Enable deterministic scheduler in disposable database (2/2)",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "UPDATE cron_tasks SET enabled=(name='planet_detonation_resolution');"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Confirm authoritative default detonation rules",
+      "command": "sysop.config.get",
+      "user": "admin",
+      "data": {
+        "key": "planet.detonation_fuse_seconds"
+      },
+      "expect": {
+        "status": "ok",
+        "data": {
+          "value": 60
+        }
+      }
+    },
+    {
+      "name": "Confirm authoritative default disarm probability",
+      "command": "sysop.config.get",
+      "user": "admin",
+      "data": {
+        "key": "planet.detonation_disarm_percent"
+      },
+      "expect": {
+        "status": "ok",
+        "data": {
+          "value": 25
+        }
+      }
+    },
+    {
+      "name": "Confirm authoritative default alignment penalty",
+      "command": "sysop.config.get",
+      "user": "admin",
+      "data": {
+        "key": "planet.detonation_alignment_penalty"
+      },
+      "expect": {
+        "status": "ok",
+        "data": {
+          "value": 50
+        }
+      }
+    },
+    {
+      "name": "Remove fixed-ID planet fixtures from disposable database",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "DELETE FROM planets WHERE planet_id BETWEEN 997801 AND 997805;"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Create five test planets in distinct sectors outside FedSpace",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "WITH candidate_sectors AS (SELECT s.sector_id,row_number() OVER(ORDER BY s.sector_id) AS rn FROM sectors s WHERE s.sector_id>10 AND NOT EXISTS(SELECT 1 FROM planets p WHERE p.sector_id=s.sector_id)), selected AS (SELECT sector_id,rn FROM candidate_sectors WHERE rn<=5) INSERT INTO planets(planet_id,sector_id,name,owner_id,owner_type,class,type,created_by,population,population_type,colonists_unassigned,fighters) SELECT CASE WHEN rn=5 THEN 997806 ELSE 997800+rn END,sector_id,CASE rn WHEN 1 THEN 'Detonation Populated' WHEN 2 THEN 'Detonation Target' WHEN 3 THEN 'Escape Target' ELSE 'Rollback Target' END,1,'player','M',1,1,CASE WHEN rn IN(1,5) THEN 10 ELSE 0 END,CASE WHEN rn IN(1,5) THEN 'COLONIST' ELSE 'UNPOPULATED' END,CASE WHEN rn IN(1,5) THEN 10 ELSE 0 END,CASE WHEN rn<=2 THEN 11 ELSE 0 END FROM selected;"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Create Federation-sector test planet",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "INSERT INTO planets(planet_id,sector_id,name,owner_id,owner_type,class,type,created_by,population,population_type,colonists_unassigned,fighters) VALUES(997805,1,'Federation Protection Target',1,'player','M',1,1,0,'UNPOPULATED',0,0);"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Place seven players and ships on their fixture planets atomically",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "WITH loc AS (SELECT p.player_id,p.ship_id,CASE p.name WHEN 'det_disarm' THEN 997801 WHEN 'det_bomber' THEN 997802 WHEN 'det_witness' THEN 997802 WHEN 'det_escape' THEN 997803 WHEN 'det_rollback' THEN 997804 WHEN 'det_fed' THEN 997805 ELSE 997806 END AS planet_id,p.name FROM players p WHERE p.name IN('det_disarm','det_bomber','det_witness','det_escape','det_rollback','det_pop_destroy','det_fed')), changed_players AS (UPDATE players p SET sector_id=pl.sector_id,lastplanet=l.planet_id FROM loc l JOIN planets pl ON pl.planet_id=l.planet_id WHERE p.player_id=l.player_id RETURNING p.ship_id,l.planet_id,l.name), changed_ships AS (UPDATE ships s SET name=CASE c.name WHEN 'det_disarm' THEN 'QA Detonation Disarm Ship' WHEN 'det_bomber' THEN 'QA Detonation Bomber Ship' WHEN 'det_witness' THEN 'QA Detonation Witness Ship' WHEN 'det_escape' THEN 'QA Detonation Escape Ship' WHEN 'det_rollback' THEN 'QA Detonation Rollback Ship' WHEN 'det_fed' THEN 'QA FedSpace Aggression Ship' ELSE 'QA Detonation Populated Destroy Ship' END,sector_id=pl.sector_id,onplanet=TRUE,detonators=CASE c.name WHEN 'det_disarm' THEN 2 WHEN 'det_bomber' THEN 2 WHEN 'det_witness' THEN 0 WHEN 'det_escape' THEN 2 WHEN 'det_rollback' THEN 1 WHEN 'det_fed' THEN 1 ELSE 1 END FROM changed_players c JOIN planets pl ON pl.planet_id=c.planet_id WHERE s.ship_id=c.ship_id RETURNING s.ship_id) SELECT COUNT(*) FROM changed_ships;"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Set deterministic player alignment and turns",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "UPDATE players SET alignment=1000 WHERE name IN('det_disarm','det_bomber','det_witness','det_pop_destroy','det_fed');"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Give test players a known remaining turn balance",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "UPDATE turns SET turns_remaining=100 WHERE player_id IN(SELECT player_id FROM players WHERE name IN('det_disarm','det_bomber','det_witness','det_escape','det_rollback','det_pop_destroy','det_fed'));"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Seed assets on populated disarm target",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "INSERT INTO citadels(planet_id,level,owner_id,construction_status) VALUES(997801,2,(SELECT player_id FROM players WHERE name='det_disarm'),'idle') ON CONFLICT(planet_id) DO UPDATE SET level=2;"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Seed commodity inventory on populated disarm target",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "INSERT INTO planet_goods(planet_id,commodity,quantity,max_capacity,production_rate) VALUES(997801,'ORE',25,100,5) ON CONFLICT(planet_id,commodity) DO UPDATE SET quantity=25;"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Seed entity stock on populated disarm target",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "INSERT INTO entity_stock(entity_type,entity_id,commodity_code,quantity) VALUES('planet',997801,'ORE',25) ON CONFLICT(entity_type,entity_id,commodity_code) DO UPDATE SET quantity=25;"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Seed cancellable construction history on destruction target",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "INSERT INTO planet_port_constructions(request_id,player_id,planet_id,sector_id,port_class,deliveries_completed,deliveries_required,delivery_amount,delivery_interval_seconds,next_delivery_at,status) VALUES('det-destroy-construction-001',(SELECT player_id FROM players WHERE name='det_bomber'),997802,(SELECT sector_id FROM planets WHERE planet_id=997802),1,1,3,100,60,CURRENT_TIMESTAMP,'building');"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Seed citadel and defenses on destruction target",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "INSERT INTO citadels(planet_id,level,owner_id,construction_status) VALUES(997802,3,(SELECT player_id FROM players WHERE name='det_bomber'),'idle') ON CONFLICT(planet_id) DO UPDATE SET level=3;"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Seed citadel on populated destruction target",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "INSERT INTO citadels(planet_id,level,owner_id,construction_status) VALUES(997806,1,(SELECT player_id FROM players WHERE name='det_pop_destroy'),'idle') ON CONFLICT(planet_id) DO UPDATE SET level=1;"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Seed production inventory on populated destruction target",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "INSERT INTO planet_goods(planet_id,commodity,quantity,max_capacity,production_rate) VALUES(997806,'ORE',10,100,1) ON CONFLICT(planet_id,commodity) DO UPDATE SET quantity=10;"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Set destruction initiator balance for no-refund verification",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "UPDATE bank_accounts SET balance=12345 WHERE owner_type='player' AND owner_id=(SELECT player_id FROM players WHERE name='det_bomber') AND currency='CRD' AND is_active=TRUE;"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Configure deterministic disarm and a restart-safe test fuse",
+      "command": "sysop.config.set",
+      "user": "admin",
+      "data": {
+        "key": "planet.detonation_fuse_seconds",
+        "value": 3600,
+        "confirm": true,
+        "note": "Disposable Atomic Detonator acceptance"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Set approved 25 percent disarm chance for populated-world boundary check",
+      "command": "sysop.config.set",
+      "user": "admin",
+      "data": {
+        "key": "planet.detonation_disarm_percent",
+        "value": 25,
+        "confirm": true,
+        "note": "Disposable Atomic Detonator acceptance"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Place detonator on populated planet",
+      "command": "planet.detonate",
+      "user": "det_disarm",
+      "request_id": "det-populated-001",
+      "data": {
+        "planet_id": 997801,
+        "confirm": true
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.detonation.placed_v1"
+      },
+      "asserts": [
+        {
+          "path": "data.fuse_seconds",
+          "op": "==",
+          "value": 3600
+        },
+        {
+          "path": "data.detonators_remaining",
+          "op": "==",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "name": "Fix populated disarm roll at the inclusive 24 of 25 success boundary",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "UPDATE planet_detonations SET disarm_roll=24 WHERE request_id='det-populated-001'"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Same placement request returns its durable receipt without a second debit",
+      "command": "planet.detonate",
+      "user": "det_disarm",
+      "request_id": "det-populated-001",
+      "data": {
+        "planet_id": 997801,
+        "confirm": true
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.detonation.placed_v1"
+      },
+      "asserts": [
+        {
+          "path": "data.idempotent_retry",
+          "op": "==",
+          "value": true
+        },
+        {
+          "path": "data.fuse_seconds",
+          "op": "==",
+          "value": 3600
+        },
+        {
+          "path": "data.detonators_remaining",
+          "op": "==",
+          "value": 1
+        },
+        {
+          "path": "data.status",
+          "op": "==",
+          "value": "pending"
+        }
+      ]
+    },
+    {
+      "name": "Parallel request retry cannot spend a second detonator or turn",
+      "parallel_requests": [
+        {
+          "command": "planet.detonate",
+          "user": "det_disarm",
+          "timeout": 10,
+          "request_id": "det-populated-001",
+          "data": {
+            "planet_id": 997801,
+            "confirm": true
+          }
+        },
+        {
+          "command": "planet.detonate",
+          "user": "det_disarm",
+          "server": "second",
+          "timeout": 10,
+          "request_id": "det-populated-001",
+          "data": {
+            "planet_id": 997801,
+            "confirm": true
+          }
+        }
+      ],
+      "expect_each": {
+        "status": "ok",
+        "type": "planet.detonation.placed_v1"
+      },
+      "expect": {
+        "status": "ok",
+        "type": "test.concurrent_requests"
+      }
+    },
+    {
+      "name": "Reject reuse of the request key for a different planet",
+      "command": "planet.detonate",
+      "user": "det_disarm",
+      "request_id": "det-populated-001",
+      "data": {
+        "planet_id": 997802,
+        "confirm": true
+      },
+      "expect": {
+        "status": "error"
+      }
+    },
+    {
+      "name": "Concurrent retry of one placement key is serialized without double debit",
+      "parallel_requests": [
+        {
+          "command": "planet.detonate",
+          "user": "det_disarm",
+          "timeout": 10,
+          "request_id": "det-populated-001",
+          "data": {
+            "planet_id": 997801,
+            "confirm": true
+          }
+        },
+        {
+          "command": "planet.detonate",
+          "user": "det_disarm",
+          "server": "second",
+          "timeout": 10,
+          "request_id": "det-populated-001",
+          "data": {
+            "planet_id": 997801,
+            "confirm": true
+          }
+        }
+      ],
+      "expect_each": {
+        "status": "ok",
+        "type": "planet.detonation.placed_v1"
+      },
+      "expect": {
+        "status": "ok",
+        "type": "test.concurrent_requests"
+      }
+    },
+    {
+      "name": "Mark the unpopulated test planet as a Major Space Lane sector",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "INSERT INTO msl_sectors(sector_id) SELECT sector_id FROM planets WHERE planet_id=997802 ON CONFLICT(sector_id) DO NOTHING;"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Land bomber on the MSL target outside FedSpace",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "WITH loc AS (SELECT player_id,ship_id FROM players WHERE name='det_bomber'), moved_player AS (UPDATE players p SET sector_id=pl.sector_id,lastplanet=997802 FROM loc l JOIN planets pl ON pl.planet_id=997802 WHERE p.player_id=l.player_id RETURNING p.ship_id), moved_ship AS (UPDATE ships s SET sector_id=pl.sector_id,onplanet=TRUE FROM moved_player m CROSS JOIN planets pl WHERE s.ship_id=m.ship_id AND pl.planet_id=997802 RETURNING s.ship_id) SELECT COUNT(*) FROM moved_ship;"
+      },
+      "expect": {
+        "status": "ok",
+        "data": {
+          "rows": [
+            [
+              "1"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "Place detonator in an MSL sector outside protected FedSpace",
+      "command": "planet.detonate",
+      "user": "det_bomber",
+      "request_id": "det-destroy-001",
+      "data": {
+        "planet_id": 997802,
+        "confirm": true
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.detonation.placed_v1"
+      },
+      "asserts": [
+        {
+          "path": "data.detonators_remaining",
+          "op": "==",
+          "value": 1
+        }
+      ]
+    },
+    {
+      "name": "Set approved 25 percent disarm chance for failed-disarm boundary check",
+      "command": "sysop.config.set",
+      "user": "admin",
+      "data": {
+        "key": "planet.detonation_disarm_percent",
+        "value": 25,
+        "confirm": true,
+        "note": "Disposable Atomic Detonator acceptance"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Place detonator on populated planet at the disarm-failure boundary",
+      "command": "planet.detonate",
+      "user": "det_pop_destroy",
+      "request_id": "det-pop-destroy-001",
+      "data": {
+        "planet_id": 997806,
+        "confirm": true
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.detonation.placed_v1"
+      }
+    },
+    {
+      "name": "Fix populated destruction roll at the exclusive 25 of 25 failure boundary",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "UPDATE planet_detonations SET disarm_roll=25 WHERE request_id='det-pop-destroy-001'"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Place detonator on escape-test planet",
+      "command": "planet.detonate",
+      "user": "det_escape",
+      "request_id": "det-escape-001",
+      "data": {
+        "planet_id": 997803,
+        "confirm": true
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.detonation.placed_v1"
+      }
+    },
+    {
+      "name": "Launch before detonation to escape planetary destruction",
+      "command": "planet.launch",
+      "user": "det_escape",
+      "expect": {
+        "status": "ok",
+        "type": "planet.launch.success"
+      }
+    },
+    {
+      "name": "A launched ship cannot place against its former planet",
+      "command": "planet.detonate",
+      "user": "det_escape",
+      "request_id": "det-no-longer-landed",
+      "data": {
+        "planet_id": 997803,
+        "confirm": true
+      },
+      "expect": {
+        "status": "refused"
+      }
+    },
+    {
+      "name": "Create placement failure trigger function",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "CREATE OR REPLACE FUNCTION qa_fail_detonation_placement() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.request_id='det-rollback-001' THEN RAISE EXCEPTION 'controlled placement rollback'; END IF; RETURN NEW; END $$"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Attach placement failure trigger",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "CREATE TRIGGER qa_fail_detonation_placement BEFORE INSERT ON planet_detonations FOR EACH ROW EXECUTE FUNCTION qa_fail_detonation_placement();"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Injected placement failure is returned",
+      "command": "planet.detonate",
+      "user": "det_rollback",
+      "request_id": "det-rollback-001",
+      "data": {
+        "planet_id": 997804,
+        "confirm": true
+      },
+      "expect": {
+        "status": "error"
+      }
+    },
+    {
+      "name": "Placement failure rolls back detonator and turn together",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT (SELECT detonators=1 FROM ships WHERE ship_id=(SELECT ship_id FROM players WHERE name='det_rollback')) AND (SELECT turns_remaining=100 FROM turns WHERE player_id=(SELECT player_id FROM players WHERE name='det_rollback')) AND NOT EXISTS(SELECT 1 FROM planet_detonations WHERE request_id='det-rollback-001') AND NOT EXISTS(SELECT 1 FROM engine_events WHERE type='planet.detonation.placed.v1' AND actor_player_id=(SELECT player_id FROM players WHERE name='det_rollback'));"
+      },
+      "expect": {
+        "status": "ok",
+        "data": {
+          "rows": [
+            [
+              "t"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "Remove placement failure trigger",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "DROP TRIGGER qa_fail_detonation_placement ON planet_detonations;"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Remove placement failure function",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "DROP FUNCTION qa_fail_detonation_placement();"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Retry same placement key after rollback commits one detonation",
+      "command": "planet.detonate",
+      "user": "det_rollback",
+      "request_id": "det-rollback-001",
+      "data": {
+        "planet_id": 997804,
+        "confirm": true
+      },
+      "expect": {
+        "status": "ok",
+        "type": "planet.detonation.placed_v1"
+      },
+      "asserts": [
+        {
+          "path": "data.detonators_remaining",
+          "op": "==",
+          "value": 0
+        }
+      ]
+    },
+    {
+      "name": "Land bomber on Earth for planet-specific protection check",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "WITH loc AS (SELECT player_id,ship_id FROM players WHERE name='det_bomber'), moved_player AS (UPDATE players p SET sector_id=pl.sector_id,lastplanet=1 FROM loc l CROSS JOIN planets pl WHERE p.player_id=l.player_id AND pl.planet_id=1 RETURNING p.ship_id), moved_ship AS (UPDATE ships s SET sector_id=pl.sector_id,onplanet=TRUE FROM moved_player m CROSS JOIN planets pl WHERE s.ship_id=m.ship_id AND pl.planet_id=1 RETURNING s.ship_id) SELECT COUNT(*) FROM moved_ship;"
+      },
+      "expect": {
+        "status": "ok",
+        "data": {
+          "rows": [
+            [
+              "1"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "Earth cannot be targeted by Atomic Detonator",
+      "command": "planet.detonate",
+      "user": "det_bomber",
+      "request_id": "det-earth-001",
+      "data": {
+        "planet_id": 1,
+        "confirm": true
+      },
+      "expect": {
+        "status": "refused"
+      }
+    },
+    {
+      "name": "FedSpace aggression invokes existing Captain Z ship destruction",
+      "command": "planet.detonate",
+      "user": "det_fed",
+      "request_id": "det-fed-001",
+      "data": {
+        "planet_id": 997805,
+        "confirm": true
+      },
+      "expect": {
+        "status": "refused"
+      }
+    },
+    {
+      "name": "Earth refusal and Captain Z enforcement preserve the turn and prevent detonation",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT (SELECT detonators=1 FROM ships WHERE ship_id=(SELECT ship_id FROM players WHERE name='det_bomber')) AND (SELECT turns_remaining=99 FROM turns WHERE player_id=(SELECT player_id FROM players WHERE name='det_bomber')) AND (SELECT COUNT(*)=1 FROM planet_detonations WHERE actor_player_id=(SELECT player_id FROM players WHERE name='det_bomber')) AND EXISTS(SELECT 1 FROM ships WHERE name='QA FedSpace Aggression Ship' AND destroyed=TRUE) AND EXISTS(SELECT 1 FROM ships s JOIN shiptypes st ON st.shiptypes_id=s.type_id WHERE s.ship_id=(SELECT ship_id FROM players WHERE name='det_fed') AND st.name='Escape Pod') AND (SELECT turns_remaining=100 FROM turns WHERE player_id=(SELECT player_id FROM players WHERE name='det_fed')) AND NOT EXISTS(SELECT 1 FROM planet_detonations WHERE request_id IN('det-earth-001','det-fed-001'));"
+      },
+      "expect": {
+        "status": "ok",
+        "data": {
+          "rows": [
+            [
+              "t"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "Restore bomber to the pending detonation planet",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "WITH loc AS (SELECT player_id,ship_id FROM players WHERE name='det_bomber'), moved_player AS (UPDATE players p SET sector_id=pl.sector_id,lastplanet=997802 FROM loc l CROSS JOIN planets pl WHERE p.player_id=l.player_id AND pl.planet_id=997802 RETURNING p.ship_id), moved_ship AS (UPDATE ships s SET sector_id=pl.sector_id,onplanet=TRUE FROM moved_player m CROSS JOIN planets pl WHERE s.ship_id=m.ship_id AND pl.planet_id=997802 RETURNING s.ship_id) SELECT COUNT(*) FROM moved_ship;"
+      },
+      "expect": {
+        "status": "ok",
+        "data": {
+          "rows": [
+            [
+              "1"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "Verify all requests remain durable before restart",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT (SELECT COUNT(*)=1 FROM planet_detonations WHERE request_id='det-populated-001' AND status='pending') AND (SELECT COUNT(*)=1 FROM planet_detonations WHERE request_id='det-destroy-001' AND status='pending') AND (SELECT COUNT(*)=1 FROM planet_detonations WHERE request_id='det-escape-001' AND status='pending') AND (SELECT COUNT(*)=1 FROM planet_detonations WHERE request_id='det-rollback-001' AND status='pending') AND (SELECT COUNT(*)=1 FROM planet_detonations WHERE request_id='det-pop-destroy-001' AND status='pending') AND (SELECT detonators=1 FROM ships WHERE ship_id=(SELECT ship_id FROM players WHERE name='det_disarm')) AND (SELECT turns_remaining=99 FROM turns WHERE player_id=(SELECT player_id FROM players WHERE name='det_disarm')) AND (SELECT NOT onplanet AND NOT destroyed FROM ships WHERE ship_id=(SELECT ship_id FROM players WHERE name='det_escape')) AND (SELECT detonators=1 FROM ships WHERE ship_id=(SELECT ship_id FROM players WHERE name='det_escape')) AND (SELECT alignment=1000 FROM players WHERE name='det_pop_destroy');"
+      },
+      "expect": {
+        "status": "ok",
+        "data": {
+          "rows": [
+            [
+              "t"
+            ]
+          ]
+        }
+      }
+    }
+  ]
+}

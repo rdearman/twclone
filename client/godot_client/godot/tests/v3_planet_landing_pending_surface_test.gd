@@ -26,6 +26,7 @@ func _run() -> void:
 
 	await app._finish_command_reply({
 		"status": "ok",
+		"type": "planet.land.success",
 		"data": {"planet_id": 77},
 	}, {
 		"label": "Land on planet",
@@ -38,15 +39,15 @@ func _run() -> void:
 	_check(app._landed_planet_id == 77, "pending landing did not retain the server-confirmed target identity")
 	_check(not app._landing_surface_ready, "pending landing became surface-ready before refresh")
 	_check(app._pending_landing_surface_id == 77, "pending landing identity was not retained for refresh correlation")
-	_check(app.refresh_coordinator.calls == [["player", "ship"]], "pending landing refreshed the wrong authoritative domains")
+	_check(app.refresh_coordinator.calls == [["player", "ship", "sector"]], "pending landing refreshed the wrong authoritative domains")
 
 	if failures.is_empty():
 		print("Godot V3 planet landing pending-surface test: %d checks passed" % checks)
+		quit(0)
 	else:
 		for failure in failures:
 			push_error(failure)
 		quit(1)
-	quit(0)
 
 func _check(condition: bool, message: String) -> void:
 	checks += 1

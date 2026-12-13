@@ -143,6 +143,12 @@ int repo_planets_transfer_fighters(db_t *db, int player_id, int ship_id,
  * use scalar references and are retained; dependent planetary state follows
  * the existing PostgreSQL foreign-key cascade rules. */
 int db_planets_destroy(db_t *db, int player_id, int planet_id);
+/* Resolve due, persisted Atomic Detonators. Returns the number settled. */
+int db_planet_detonations_resolve_due(db_t *db, int64_t now_s,
+                                      int64_t xp_loss_flat,
+                                      int64_t xp_loss_percent,
+                                      int64_t max_per_day,
+                                      int64_t big_sleep);
 
 /* Q42: Insert Commodity Order */
 int db_planets_insert_buy_order(db_t *db, int player_id, int planet_id,

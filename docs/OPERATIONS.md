@@ -189,18 +189,18 @@ schema migrations with an older binary unless that migration has a tested
 down/restore path. `compose down` preserves the named volume; never use
 `down -v` for an operational deployment.
 
-### Beta 1 RC verification (2026-12-12)
+### Beta 1 RC verification (2026-12-13)
 
 | Gate | Result | Evidence / blocker |
 |---|---|---|
 | Existing public beta database snapshot | PASS (prior deployment evidence) | The deployed database was verified with 2,500 sectors, `turnsperday=200`, no sessions and no listed development accounts; 103 player rows were 101 NPCs and two internal actors. The Beta 1 RC did not modify it. |
 | Existing runtime database isolation | PASS (prior deployment evidence) | PostgreSQL has no published port; `twclone_runtime` is neither superuser nor permitted to create roles/databases. The current read-only check found no host listener on port 5432. |
-| Server full regression | PASS (current source) | 2,500-sector disposable PostgreSQL run: 3,035 passed, 0 failed, 4 TLS cases intentionally skipped on the non-TLS listener; 176/177 suites executed. The dedicated TLS suite passed 4/4 on the same isolated QA cluster. All 177 suites and 3,039 cases were accounted for across the two runs. |
+| Server full regression | PASS (current source) | Final 2,500-sector disposable PostgreSQL run: 3,158 passed, 0 failed; 178 suites executed and four TLS cases delegated to the dedicated listener. The TLS suite passed 4/4. All 179 suites and 3,162 cases were accounted for: 3,162 passed, 0 failed, 0 skipped. |
 | C engine gameplay unit regressions | PASS (current source) | `tests.v2/run_engine_regressions.sh` compiled and ran all four strict-warning C test programs successfully. |
-| Canonical TradeWars parity | PARTIAL | The 67-parent ledger now reports 66 VERIFIED and 1 PARTIAL. `COMBAT-02` includes the missing planetary destruction/bombardment capability tracked by #470; mechanics/costs are not defined in the approved V3 contract. This RC does not claim full original-game parity. |
-| Python client suite | PASS (current source) | 840 passed, including Protocol 23 response validation and explicit ownership/population-unchanged feedback for planetary combat. |
-| `tests.v2` Python suite | PASS (RC source, disposable PostgreSQL enabled) | 299 passed, 2 skipped, 227 subtests passed. The remaining skips are the MySQL password-migration integration (`mysql-connector-python` is absent; this RC deploys PostgreSQL) and the standalone Ferengi Python wrapper (it requires its own QA database/game-server variables; the equivalent `suite_npc_ferengi_init.json` acceptance is included in the full server regression). |
-| Godot client suite | PASS (available local runtime) | Godot 4.5.2 stable (`6ce3de25a`): 114 scripts, 106 passed, 0 failed, 8 live-server scripts skipped. The eight require a live disposable server and are covered by server/live acceptance evidence where applicable; this client-only run did not execute them. |
+| Approved V3 gameplay requirements | PASS (current source) | The 67-parent ledger reports 67 VERIFIED. COMBAT-02 Atomic Detonator placement and settlement passed 123 expanded PostgreSQL cases across restart, rollback, concurrency, recovery and protection boundaries. Conventional-weapons colonist targeting and accidental detonation of devices carried aboard ships are documented post-Beta-1 limitations. |
+| Python client suite | PASS (current source) | 844 passed, including the explicit Atomic Detonator confirmation workflow and safe handling of uncertain placement outcomes. |
+| `tests.v2` Python suite | PASS (current source) | 294 passed, 7 skipped, 227 subtests passed. |
+| Godot client suite | PASS (Godot 4.5.2) | 115 scripts: 107 passed, 0 failed, 8 live-server-only scripts skipped by the client-only harness. Atomic Detonator confirmation/eligibility passed its focused 8-check workflow test. |
 | Security scanning workflow | PASS (source CI, not deployment) | GitHub Actions run [49031249718](https://github.com/rdearman/twclone/actions/runs/49031249718) on `5444e407` passed secret scanning, Semgrep, all three Python dependency audits, image build and Trivy. Trivy reported no HIGH/CRITICAL findings after the Docker build was changed to install current Debian security updates. SEC-012 (#547) remains open and is a separate broader audit requirement. |
 | Human Beta 1 acceptance | NOT RUN | The [Python and Godot UAT checklist](testing/V3_BETA1_HUMAN_UAT.md) is prepared. No human acceptance is claimed. |
 | Clean beta BigBang install | PASS (disposable) | The beta template initialized exactly 2,500 reachable sectors; fresh registration and server handshake passed, and the new player received exactly 200 turns (7/7 executed cases). |

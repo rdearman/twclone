@@ -378,6 +378,8 @@ extern json_t *schema_planet_land (void);
 extern json_t *schema_planet_launch (void);
 extern json_t *schema_planet_transfer_ownership (void);
 extern json_t *schema_planet_claim (void);
+extern json_t *schema_planet_detonate (void);
+extern json_t *schema_planet_detonation_placed_response (void);
 extern json_t *schema_planet_harvest (void);
 extern json_t *schema_planet_trade_port (void);
 extern json_t *schema_planet_port_construct (void);
@@ -555,6 +557,8 @@ static schema_entry_t g_schema_table[] = {
   {"planet.launch", NULL, schema_planet_launch},
   {"planet.transfer_ownership", NULL, schema_planet_transfer_ownership},
   {"planet.claim", NULL, schema_planet_claim},
+  {"planet.detonate", NULL, schema_planet_detonate},
+  {"planet.detonation.placed_v1", NULL, schema_planet_detonation_placed_response},
   {"planet.harvest", NULL, schema_planet_harvest},
   {"planet.trade.port", NULL, schema_planet_trade_port},
   {"planet.port.construct", NULL, schema_planet_port_construct},
@@ -3606,6 +3610,82 @@ schema_planet_claim (void)
   json_object_set_new (root, "$schema", json_string ("https://json-schema.org/draft/2020-12/schema"));
   json_object_set_new (root, "type", json_string ("object"));
   json_object_set_new (root, "properties", props);
+  json_object_set_new (root, "required", required);
+  json_object_set_new (root, "additionalProperties", json_false ());
+  return root;
+}
+
+json_t *
+schema_planet_detonate (void)
+{
+  json_t *properties = json_object ();
+  json_t *planet_id = json_object ();
+  json_t *confirm = json_object ();
+  json_t *required = json_array ();
+  json_t *root = json_object ();
+  if (!properties || !planet_id || !confirm || !required || !root) {
+    json_decref (properties); json_decref (planet_id);
+    json_decref (confirm); json_decref (required); json_decref (root);
+    return NULL;
+  }
+  json_object_set_new (planet_id, "type", json_string ("integer"));
+  json_object_set_new (planet_id, "minimum", json_integer (1));
+  json_object_set_new (confirm, "type", json_string ("boolean"));
+  json_object_set_new (properties, "planet_id", planet_id);
+  json_object_set_new (properties, "confirm", confirm);
+  json_array_append_new (required, json_string ("planet_id"));
+  json_array_append_new (required, json_string ("confirm"));
+  json_object_set_new (root, "$id", json_string ("ge://schema/planet.detonate.json"));
+  json_object_set_new (root, "$schema", json_string ("https://json-schema.org/draft/2020-12/schema"));
+  json_object_set_new (root, "type", json_string ("object"));
+  json_object_set_new (root, "properties", properties);
+  json_object_set_new (root, "required", required);
+  json_object_set_new (root, "additionalProperties", json_false ());
+  return root;
+}
+
+json_t *
+schema_planet_detonation_placed_response (void)
+{
+  json_t *properties = json_object ();
+  json_t *required = json_array ();
+  json_t *root = json_object ();
+  if (!properties || !required || !root) {
+    json_decref (properties); json_decref (required); json_decref (root);
+    return NULL;
+  }
+  const char *integer_fields[] = {"detonation_id", "planet_id", "detonates_at"};
+  for (size_t i=0;i<sizeof integer_fields/sizeof integer_fields[0];++i) {
+    json_t *field=json_object ();
+    json_object_set_new (field, "type", json_string ("integer"));
+    json_object_set_new (field, "minimum", json_integer (1));
+    json_object_set_new (properties, integer_fields[i], field);
+    json_array_append_new (required, json_string (integer_fields[i]));
+  }
+  json_t *status=json_object ();
+  json_object_set_new (status, "type", json_string ("string"));
+  json_t *statuses=json_array (); json_array_append_new (statuses, json_string ("pending"));
+  json_object_set_new (status, "enum", statuses);
+  json_object_set_new (properties, "status", status);
+  json_array_append_new (required, json_string ("status"));
+  json_t *fuse=json_object ();
+  json_object_set_new (fuse, "type", json_string ("integer"));
+  json_object_set_new (fuse, "minimum", json_integer (1));
+  json_object_set_new (properties, "fuse_seconds", fuse);
+  json_array_append_new (required, json_string ("fuse_seconds"));
+  json_t *remaining=json_object ();
+  json_object_set_new (remaining, "type", json_string ("integer"));
+  json_object_set_new (remaining, "minimum", json_integer (0));
+  json_object_set_new (properties, "detonators_remaining", remaining);
+  json_array_append_new (required, json_string ("detonators_remaining"));
+  json_t *retry=json_object ();
+  json_object_set_new (retry, "type", json_string ("boolean"));
+  json_object_set_new (properties, "idempotent_retry", retry);
+  json_array_append_new (required, json_string ("idempotent_retry"));
+  json_object_set_new (root, "$id", json_string ("ge://schema/planet.detonation.placed_v1.json"));
+  json_object_set_new (root, "$schema", json_string ("https://json-schema.org/draft/2020-12/schema"));
+  json_object_set_new (root, "type", json_string ("object"));
+  json_object_set_new (root, "properties", properties);
   json_object_set_new (root, "required", required);
   json_object_set_new (root, "additionalProperties", json_false ());
   return root;

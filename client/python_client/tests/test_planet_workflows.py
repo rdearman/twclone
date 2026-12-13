@@ -751,6 +751,7 @@ def test_planet_menus_expose_existing_management_commands(menus):
     assert surface["s"] == {"pycall": "planet_stock_transfer_flow"}
     assert surface["f"] == {"pycall": "planet_fighter_transfer_flow"}
     assert surface["r"] == {"pycall": "planet_rename_flow"}
+    assert surface["a"] == {"pycall": "planet_detonate_flow"}
     assert citadel["b"] == {"pycall": "citadel_build_flow"}
     assert citadel["d"] == {"pycall": "planet_treasury_deposit_flow"}
     assert citadel["w"] == {"pycall": "planet_treasury_withdraw_flow"}
@@ -1897,3 +1898,65 @@ def test_planet_attack_invalid_reply_reconciles_without_claiming_capture(
     assert [call["command"] for call in fake_conn.calls] == [
         "combat.attack_planet", "player.my_info", "ship.status", "move.describe_sector",
     ]
+
+
+def test_atomic_detonator_requires_explicit_confirmation(ctx_factory, fake_conn, monkeypatch, capsys):
+    ctx = ctx_factory()
+    _confirmed_landing(ctx, 77)
+    monkeypatch.setattr("builtins.input", lambda _prompt: "n")
+
+    client.planet_detonate_flow(ctx)
+
+    assert fake_conn.calls == []
+    assert "no detonator or turn was used" in capsys.readouterr().out
+
+
+def test_atomic_detonator_does_not_blindly_retry_uncertain_placement(
+    ctx_factory, fake_conn, monkeypatch, capsys
+):
+    ctx = ctx_factory()
+    _confirmed_landing(ctx, 77)
+    monkeypatch.setattr("builtins.input", lambda _prompt: "yes")
+
+    def lost_reply(*_args, **_kwargs):
+        raise ConnectionError("reply lost after write")
+
+    monkeypatch.setattr(fake_conn, "rpc", lost_reply)
+    client.planet_detonate_flow(ctx)
+
+    assert len(fake_conn.calls) == 0  # the transport raises before its fake records a reply
+    output = capsys.readouterr().out
+    assert "outcome is uncertain" in output
+    assert "before attempting another placement" in output
+
+
+def test_atomic_detonator_reports_only_server_confirmed_placement(
+    ctx_factory, fake_conn, monkeypatch, capsys
+):
+    ctx = ctx_factory()
+    _confirmed_landing(ctx, 77)
+    fake_conn.queue("planet.detonate", {
+        "status": "ok", "type": "planet.detonation.placed_v1",
+        "data": {"detonation_id": 10, "planet_id": 77, "status": "pending",
+                 "detonates_at": 123456, "fuse_seconds": 60,
+                 "detonators_remaining": 0, "idempotent_retry": False},
+    })
+    monkeypatch.setattr("builtins.input", lambda _prompt: "y")
+
+    client.planet_detonate_flow(ctx)
+
+    assert fake_conn.calls == [{
+        "command": "planet.detonate", "data": {"planet_id": 77, "confirm": True},
+    }]
+    assert "scheduled in 60 seconds" in capsys.readouterr().out
+
+
+def test_atomic_detonator_never_offers_earth(ctx_factory, fake_conn, monkeypatch, capsys):
+    ctx = ctx_factory()
+    _confirmed_landing(ctx, 1)
+    monkeypatch.setattr("builtins.input", lambda _prompt: pytest.fail("Earth must be rejected before confirmation"))
+
+    client.planet_detonate_flow(ctx)
+
+    assert fake_conn.calls == []
+    assert "Earth is indestructible" in capsys.readouterr().out

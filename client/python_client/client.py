@@ -7360,6 +7360,49 @@ def planet_claim_flow(ctx: Context):
         print(f"Ownership was confirmed; refreshed planet details are unavailable until reconnect: {exc}")
 
 
+@register("planet_detonate_flow")
+def planet_detonate_flow(ctx: Context):
+    """Explicitly place an Atomic Detonator on the currently landed planet."""
+    planet_id = _planet_id(ctx)
+    if planet_id is None:
+        print("Detonation unavailable: land successfully on a planet first.")
+        return
+    if planet_id == 1:
+        print("Earth is indestructible; no detonator can be placed there.")
+        return
+    print("WARNING: Planet destruction permanently destroys the planet and all assets remaining at detonation.")
+    print("The default fuse is 60 seconds. You can launch before it expires.")
+    if input(f"Place one Atomic Detonator on planet {planet_id}? (Y/N): ").strip().lower() not in {"y", "yes"}:
+        print("Detonation cancelled; no detonator or turn was used.")
+        return
+    try:
+        response = ctx.conn.rpc("planet.detonate", {
+            "planet_id": planet_id,
+            "confirm": True,
+        })
+    except (ConnectionError, OSError) as exc:
+        print(f"Detonator placement outcome is uncertain after connection loss: {exc}")
+        print("Reconnect and inspect server events before attempting another placement.")
+        return
+    ctx.state["last_rpc"] = response
+    if not _response_type_matches(response, "planet.detonation.placed_v1"):
+        print(f"Detonator placement refused: {_planet_error(response)}")
+        return
+    data = get_data(response)
+    data = data if isinstance(data, dict) else {}
+    detonation_id = _authoritative_positive_integer_id(data.get("detonation_id"))
+    reported_planet = _authoritative_positive_integer_id(data.get("planet_id"))
+    due = data.get("detonates_at")
+    if detonation_id is None or reported_planet != planet_id or type(due) is not int:
+        print("The server response did not confirm the detonation; inspect authoritative planet state before retrying.")
+        return
+    seconds = data.get("fuse_seconds")
+    if type(seconds) is int:
+        print(f"Atomic Detonator {detonation_id} placed on planet {planet_id}; detonation is scheduled in {seconds} seconds.")
+    else:
+        print(f"Atomic Detonator {detonation_id} remains {data.get('status', 'pending')} on planet {planet_id} until {due}.")
+
+
 def _read_nonnegative_target(label: str, current: int) -> Optional[int]:
     raw = input(f"{label} workers [{current}]: ").strip()
     if not raw:

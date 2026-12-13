@@ -30,9 +30,15 @@ GitHub issue and attach only sanitized diagnostics.
 | Configure `game.twclone.impara.co.uk:12483` with TLS verification enabled | Certificate chain and hostname validate; plaintext is not used | ☐ | ☐ | |
 | Register a new ordinary-player account | Registration succeeds; configured starting ship, credits and turns are shown | ☐ | ☐ | |
 | Log out and log in again | Same player and persisted ship/location are restored | ☐ | ☐ | |
+| Planetary destruction | On an eligible landed planet, explicitly confirm Atomic Detonator placement; verify the fuse, launch before expiry in one run, and verify populated-planet disarm/destruction outcomes in disposable worlds | ☐ | ☐ | |
 
 Only advertise the platforms listed by the release manifest. A Godot project
 archive requires the documented Godot runtime; it is not a standalone binary.
+
+Known Beta 1 planetary-combat limitations: conventional weapons cannot target
+colonists, and Atomic Detonators carried aboard ships do not accidentally
+trigger. These are deferred beyond Beta 1. Planetary destruction is available
+only through the explicit, confirmed Atomic Detonator action after landing.
 
 ## Player gameplay journey
 
@@ -69,13 +75,16 @@ the button or animation alone.
 5. Record service logs and account/player IDs, but redact credentials, tokens,
    email addresses, IP addresses and private filesystem paths before sharing.
 
-## Planetary destruction scope hold
+## Planetary destruction acceptance
 
-`COMBAT-02` remains partial. Do not mark planetary destruction as passed or
-attempt it in UAT until its unresolved V3 timing, colonist-disarm probability,
-and colonist-attack numeric rules are approved and implemented. The existing
-claim, landing and planetary-defense checks above remain independently
-testable.
+The automated release acceptance covers detonation placement, confirmation,
+turn and device accounting, fuse persistence, populated-planet disarming,
+unpopulated-planet destruction, destruction of surviving landed ships through
+COMBAT-01 recovery, launched-ship escape, asset destruction, construction
+cancellation, alignment penalty, Earth/Federation protection, retry safety,
+concurrent settlement and rollback. Human UAT should confirm that each client
+clearly presents the irreversible action and its confirmation before placement;
+do not place a device on a valuable public-beta planet during UAT.
 
 ## Sign-off
 

@@ -36,6 +36,8 @@ var _stock_withdraw: Button
 var _rename_button: Button
 var _claim_owner_choice: OptionButton
 var _claim_button: Button
+var _detonate_button: Button
+var _detonator_count := 0
 var _labor_status: Label
 var _labor_ore: SpinBox
 var _labor_organics: SpinBox
@@ -242,6 +244,10 @@ func set_claim_context(corporation_id: Variant) -> void:
 		_claim_owner_choice.add_item("Claim for my corporation", 1)
 		_claim_owner_choice.set_item_metadata(1, "corporation")
 
+func set_detonator_count(value: Variant) -> void:
+	_detonator_count = int(value) if typeof(value) == TYPE_INT and int(value) >= 0 else 0
+	_update_development_controls()
+
 func _request_details() -> void:
 	if _planet_id <= 0:
 		return
@@ -442,6 +448,21 @@ func _claim_selected_owner() -> void:
 		return
 	command_requested.emit("planet.claim", {"planet_id": _planet_id, "owner_type": str(owner_type)}, "Claim planet", true)
 
+func _confirm_planet_detonation() -> void:
+	if _planet_id <= 0 or not _surface_identity_confirmed or _busy or _is_terra() or _detonator_count <= 0:
+		return
+	var dialog := ConfirmationDialog.new()
+	dialog.title = "Destroy planet?"
+	dialog.dialog_text = "This places one Atomic Detonator and uses one turn. The default fuse is 60 seconds. If it detonates, the planet and all remaining assets are permanently destroyed. Populated planets may disarm it. Launch before the fuse expires to avoid losing your ship."
+	dialog.ok_button_text = "PLACE ATOMIC DETONATOR"
+	add_child(dialog)
+	dialog.confirmed.connect(func() -> void:
+		command_requested.emit("planet.detonate", {"planet_id": _planet_id, "confirm": true}, "Place Atomic Detonator", true)
+		dialog.queue_free()
+	)
+	dialog.canceled.connect(dialog.queue_free)
+	DialogLayout.popup(dialog, Vector2i(620, 260))
+
 func _build_management_controls(column: VBoxContainer) -> void:
 	var management_start := column.get_child_count()
 	var separator := HSeparator.new()
@@ -469,6 +490,13 @@ func _build_management_controls(column: VBoxContainer) -> void:
 	_apply_button_style(_claim_button, true)
 	_claim_button.pressed.connect(_claim_selected_owner)
 	action_row.add_child(_claim_button)
+	_detonate_button = Button.new()
+	_detonate_button.text = "PLACE ATOMIC DETONATOR"
+	_detonate_button.disabled = true
+	_detonate_button.tooltip_text = "Requires an Atomic Detonator aboard your active ship."
+	_apply_button_style(_detonate_button, false)
+	_detonate_button.pressed.connect(_confirm_planet_detonation)
+	action_row.add_child(_detonate_button)
 	_citadel_button = Button.new()
 	_citadel_button.text = "BUILD CITADEL"
 	_citadel_button.disabled = true
@@ -691,6 +719,9 @@ func _update_development_controls() -> void:
 		_claim_button.disabled = _busy or not _surface_identity_confirmed or _planet_id <= 0 or _is_terra()
 	if is_instance_valid(_claim_owner_choice):
 		_claim_owner_choice.disabled = _busy or not _surface_identity_confirmed or _planet_id <= 0 or _is_terra()
+	if is_instance_valid(_detonate_button):
+		_detonate_button.text = "PLACE ATOMIC DETONATOR · %d ABOARD" % _detonator_count
+		_detonate_button.disabled = _busy or not _surface_identity_confirmed or _planet_id <= 0 or _is_terra() or _detonator_count <= 0
 	_citadel_button.text = "BUILD CITADEL" if _citadel_level <= 0 else "UPGRADE CITADEL · LEVEL %d" % (_citadel_level + 1)
 	_citadel_button.disabled = _busy or not _surface_identity_confirmed or _planet_unowned or not has_state or at_maximum
 	if _planet_unowned:

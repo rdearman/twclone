@@ -1,0 +1,386 @@
+{
+  "name": "Atomic Detonator settlement, rollback, ship recovery and restart acceptance",
+  "version": "2.0.0",
+  "tests": [
+    {
+      "name": "Reauthenticate populated planet placer after restart",
+      "setup": "macro_auth_user",
+      "username": "det_disarm",
+      "password": "qa-password"
+    },
+    {
+      "name": "Reauthenticate destruction initiator after restart",
+      "setup": "macro_auth_user",
+      "username": "det_bomber",
+      "password": "qa-password"
+    },
+    {
+      "name": "Reauthenticate landed witness after restart",
+      "setup": "macro_auth_user",
+      "username": "det_witness",
+      "password": "qa-password"
+    },
+    {
+      "name": "Reauthenticate escape player after restart",
+      "setup": "macro_auth_user",
+      "username": "det_escape",
+      "password": "qa-password"
+    },
+    {
+      "name": "Reauthenticate placement rollback player after restart",
+      "setup": "macro_auth_user",
+      "username": "det_rollback",
+      "password": "qa-password"
+    },
+    {
+      "name": "Reauthenticate populated planet destruction player after restart",
+      "setup": "macro_auth_user",
+      "username": "det_pop_destroy",
+      "password": "qa-password"
+    },
+    {
+      "name": "Verify restart preserved all pending settlements",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT COUNT(*)=5 FROM planet_detonations WHERE status='pending' AND request_id IN('det-populated-001','det-destroy-001','det-escape-001','det-rollback-001','det-pop-destroy-001');"
+      },
+      "expect": {
+        "status": "ok",
+        "data": {
+          "rows": [
+            [
+              "t"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "Create destruction rollback trigger function",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "CREATE OR REPLACE FUNCTION qa_fail_planet_detonation_event() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.type='planet.destroyed.v1' THEN RAISE EXCEPTION 'controlled destruction settlement rollback'; END IF; RETURN NEW; END $$"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Attach destruction rollback event trigger",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "CREATE TRIGGER qa_fail_planet_detonation_event BEFORE INSERT ON engine_events FOR EACH ROW EXECUTE FUNCTION qa_fail_planet_detonation_event();"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Advance actual scheduler into controlled destruction failure",
+      "command": "sys.cron.advance_to",
+      "user": "admin",
+      "data": {
+        "advance_days": 1,
+        "confirm": true
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Injected settlement failure rolls back planet, ships, alignment and outcome",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT (SELECT status='pending' FROM planet_detonations WHERE request_id='det-destroy-001') AND EXISTS(SELECT 1 FROM planets WHERE planet_id=997802) AND (SELECT NOT destroyed AND onplanet FROM ships WHERE ship_id=(SELECT ship_id FROM players WHERE name='det_bomber')) AND (SELECT NOT destroyed AND onplanet FROM ships WHERE ship_id=(SELECT ship_id FROM players WHERE name='det_witness')) AND (SELECT alignment=1000 FROM players WHERE name='det_bomber') AND NOT EXISTS(SELECT 1 FROM engine_events WHERE type='planet.destroyed.v1' AND payload::jsonb->>'detonation_id'=(SELECT detonation_id::text FROM planet_detonations WHERE request_id='det-destroy-001'));"
+      },
+      "expect": {
+        "status": "ok",
+        "data": {
+          "rows": [
+            [
+              "t"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "Remove destruction rollback event trigger",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "DROP TRIGGER qa_fail_planet_detonation_event ON engine_events;"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Remove destruction rollback function",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "DROP FUNCTION qa_fail_planet_detonation_event();"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Create overlap delay for concurrent destruction settlement",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "CREATE OR REPLACE FUNCTION qa_delay_planet_detonation_event() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.type='planet.destroyed.v1' THEN PERFORM pg_sleep(1); END IF; RETURN NEW; END $$;"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Attach overlap delay to detonation settlement event",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "CREATE TRIGGER qa_delay_planet_detonation_event BEFORE INSERT ON engine_events FOR EACH ROW EXECUTE FUNCTION qa_delay_planet_detonation_event();"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Concurrent scheduler instances race to settle the same pending detonation batch",
+      "parallel_requests": [
+        {
+          "command": "sys.cron.advance_to",
+          "user": "admin",
+          "timeout": 20,
+          "data": {
+            "advance_days": 1,
+            "confirm": true
+          }
+        },
+        {
+          "command": "sys.cron.advance_to",
+          "user": "admin",
+          "server": "second",
+          "timeout": 20,
+          "delay_before_send_ms": 100,
+          "data": {
+            "advance_days": 1,
+            "confirm": true
+          }
+        }
+      ],
+      "expect_each": {
+        "status": "ok"
+      },
+      "expect": {
+        "status": "ok",
+        "type": "test.concurrent_requests"
+      }
+    },
+    {
+      "name": "Remove detonation overlap delay trigger",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "DROP TRIGGER qa_delay_planet_detonation_event ON engine_events;"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Remove detonation overlap delay function",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "DROP FUNCTION qa_delay_planet_detonation_event();"
+      },
+      "expect": {
+        "status": "ok"
+      }
+    },
+    {
+      "name": "Verify populated world disarmed and its assets remain intact",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT (SELECT status='disarmed' AND outcome='disarmed' FROM planet_detonations WHERE request_id='det-populated-001') AND EXISTS(SELECT 1 FROM planets WHERE planet_id=997801 AND population=10 AND colonists_unassigned=10 AND fighters=11) AND EXISTS(SELECT 1 FROM citadels WHERE planet_id=997801 AND level=2) AND EXISTS(SELECT 1 FROM planet_goods WHERE planet_id=997801 AND commodity='ORE' AND quantity=25) AND EXISTS(SELECT 1 FROM entity_stock WHERE entity_type='planet' AND entity_id=997801 AND commodity_code='ORE' AND quantity=25) AND (SELECT detonators=1 FROM ships WHERE ship_id=(SELECT ship_id FROM players WHERE name='det_disarm')) AND (SELECT alignment=1000 FROM players WHERE name='det_disarm');"
+      },
+      "expect": {
+        "status": "ok",
+        "data": {
+          "rows": [
+            [
+              "t"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "Verify unpopulated target destroyed exactly once with all landed ships",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT (SELECT status='destroyed' AND outcome='destroyed' FROM planet_detonations WHERE request_id='det-destroy-001') AND NOT EXISTS(SELECT 1 FROM planets WHERE planet_id=997802) AND NOT EXISTS(SELECT 1 FROM planet_goods WHERE planet_id=997802) AND NOT EXISTS(SELECT 1 FROM entity_stock WHERE entity_type='planet' AND entity_id=997802) AND (SELECT COUNT(*)=1 FROM planet_detonations WHERE request_id='det-destroy-001') AND (SELECT COUNT(*)=1 FROM engine_events WHERE type='planet.destroyed.v1' AND payload::jsonb->>'detonation_id'=(SELECT detonation_id::text FROM planet_detonations WHERE request_id='det-destroy-001')) AND (SELECT COUNT(*)=1 FROM engine_events WHERE type='ship.destroyed' AND payload::jsonb->>'cause'='planetary detonation' AND actor_player_id IN(SELECT player_id FROM players WHERE name IN('det_bomber','det_witness'))) AND (SELECT alignment=950 FROM players WHERE name='det_bomber') AND (SELECT alignment=1000 FROM players WHERE name='det_witness');"
+      },
+      "expect": {
+        "status": "ok",
+        "data": {
+          "rows": [
+            [
+              "t"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "Verify every ship still landed was recovered through COMBAT-01",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT (SELECT type_id=(SELECT shiptypes_id FROM shiptypes WHERE name='Escape Pod' ORDER BY shiptypes_id LIMIT 1) AND sector_id=1 FROM ships WHERE ship_id=(SELECT ship_id FROM players WHERE name='det_bomber')) AND (SELECT type_id=(SELECT shiptypes_id FROM shiptypes WHERE name='Escape Pod' ORDER BY shiptypes_id LIMIT 1) AND sector_id=1 FROM ships WHERE ship_id=(SELECT ship_id FROM players WHERE name='det_witness')) AND (SELECT destroyed AND NOT onplanet AND hull=0 AND detonators=0 FROM ships WHERE name='QA Detonation Bomber Ship') AND (SELECT destroyed AND NOT onplanet AND hull=0 FROM ships WHERE name='QA Detonation Witness Ship') AND (SELECT status='podded' FROM podded_status WHERE player_id=(SELECT player_id FROM players WHERE name='det_bomber')) AND (SELECT status='podded' FROM podded_status WHERE player_id=(SELECT player_id FROM players WHERE name='det_witness'));"
+      },
+      "expect": {
+        "status": "ok",
+        "data": {
+          "rows": [
+            [
+              "t"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "Verify populated planetary assets and colonists are destroyed",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT (SELECT status='destroyed' FROM planet_detonations WHERE request_id='det-pop-destroy-001') AND NOT EXISTS(SELECT 1 FROM planets WHERE planet_id=997806) AND NOT EXISTS(SELECT 1 FROM citadels WHERE planet_id=997806) AND NOT EXISTS(SELECT 1 FROM planet_goods WHERE planet_id=997806) AND (SELECT destroyed AND NOT onplanet FROM ships WHERE name='QA Detonation Populated Destroy Ship') AND (SELECT type_id=(SELECT shiptypes_id FROM shiptypes WHERE name='Escape Pod' ORDER BY shiptypes_id LIMIT 1) FROM ships WHERE ship_id=(SELECT ship_id FROM players WHERE name='det_pop_destroy')) AND (SELECT alignment=950 FROM players WHERE name='det_pop_destroy') AND (SELECT alignment=950 FROM players WHERE name='det_bomber') AND (SELECT balance=12345 FROM bank_accounts WHERE owner_type='player' AND owner_id=(SELECT player_id FROM players WHERE name='det_bomber') AND currency='CRD' AND is_active=TRUE);"
+      },
+      "expect": {
+        "status": "ok",
+        "data": {
+          "rows": [
+            [
+              "t"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "Verify in-progress construction is cancelled without deleting its history",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT status='cancelled' AND planet_id=997802 FROM planet_port_constructions WHERE request_id='det-destroy-construction-001';"
+      },
+      "expect": {
+        "status": "ok",
+        "data": {
+          "rows": [
+            [
+              "t"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "Verify ship launched before fuse survived on planet destruction",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT (SELECT status='destroyed' FROM planet_detonations WHERE request_id='det-escape-001') AND (SELECT NOT destroyed AND NOT onplanet AND sector_id=(SELECT sector_id FROM planets WHERE planet_id=997803) FROM ships WHERE name='QA Detonation Escape Ship') AND (SELECT ship_id=(SELECT ship_id FROM players WHERE name='det_escape') FROM ships WHERE name='QA Detonation Escape Ship') AND NOT EXISTS(SELECT 1 FROM planets WHERE planet_id=997803);"
+      },
+      "expect": {
+        "status": "ok",
+        "data": {
+          "rows": [
+            [
+              "t"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "Verify placement retry after rollback settled once",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT (SELECT status='destroyed' FROM planet_detonations WHERE request_id='det-rollback-001') AND (SELECT COUNT(*)=1 FROM planet_detonations WHERE request_id='det-rollback-001') AND (SELECT detonators=0 FROM ships WHERE name='QA Detonation Rollback Ship') AND NOT EXISTS(SELECT 1 FROM planets WHERE planet_id=997804);"
+      },
+      "expect": {
+        "status": "ok",
+        "data": {
+          "rows": [
+            [
+              "t"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "Concurrent scheduler requests are safe and idempotent",
+      "parallel_requests": [
+        {
+          "command": "sys.cron.advance_to",
+          "user": "admin",
+          "timeout": 20,
+          "data": {
+            "advance_days": 1,
+            "confirm": true
+          }
+        },
+        {
+          "command": "sys.cron.advance_to",
+          "user": "admin",
+          "server": "second",
+          "timeout": 20,
+          "delay_before_send_ms": 100,
+          "data": {
+            "advance_days": 1,
+            "confirm": true
+          }
+        }
+      ],
+      "expect_each": {
+        "status": "ok"
+      },
+      "expect": {
+        "status": "ok",
+        "type": "test.concurrent_requests"
+      }
+    },
+    {
+      "name": "Concurrent scheduler retry creates no duplicate destruction or recovery",
+      "command": "sys.raw_sql_exec",
+      "user": "admin",
+      "data": {
+        "sql": "SELECT (SELECT COUNT(*)=1 FROM engine_events WHERE type='planet.destroyed.v1' AND payload::jsonb->>'detonation_id'=(SELECT detonation_id::text FROM planet_detonations WHERE request_id='det-destroy-001')) AND (SELECT COUNT(*)=1 FROM engine_events WHERE type='ship.destroyed' AND payload::jsonb->>'cause'='planetary detonation' AND actor_player_id IN(SELECT player_id FROM players WHERE name IN('det_bomber','det_witness'))) AND (SELECT status='destroyed' FROM planet_detonations WHERE request_id='det-destroy-001');"
+      },
+      "expect": {
+        "status": "ok",
+        "data": {
+          "rows": [
+            [
+              "t"
+            ]
+          ]
+        }
+      }
+    }
+  ]
+}

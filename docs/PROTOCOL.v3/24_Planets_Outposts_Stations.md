@@ -85,6 +85,46 @@ are preserved.
 landed claim to the authenticated player or that player's own corporation.
 Arbitrary gifting or assignment to another player/corporation is rejected.
 
+### `planet.detonate`
+Place one Atomic Detonator on the planet where the authenticated player's
+active ship is legally landed. This is separate from landing, combat, and
+claiming. The player must explicitly confirm the action.
+
+**Args**: `{ "planet_id": 123, "confirm": true }`
+
+The server accepts unowned, personal, enemy-owned, and corporation-owned
+planets without requiring ownership. Earth is indestructible. FedSpace is
+sectors 1–10: an attempted detonation there invokes the existing Captain Z
+aggression enforcement and COMBAT-01 ship recovery without placing a device or
+consuming a turn. MSL membership outside sectors 1–10 does not by itself
+prohibit placement; MSL asset cleanup remains a separate scheduler rule.
+Placement consumes one detonator and one turn atomically. The default fuse is 60 seconds; SysOps may
+configure `planet.detonation_fuse_seconds` (1–86400),
+`planet.detonation_disarm_percent` (0–100; default 25), and
+`planet.detonation_alignment_penalty` (0–1000000; default 50).
+
+The response is `type: "planet.detonation.placed_v1"` with `detonation_id`,
+`planet_id`, `status: "pending"`, `detonates_at`, `fuse_seconds`,
+`detonators_remaining`, and `idempotent_retry`. Retrying the same request ID
+for the same planet returns the original receipt without consuming another
+turn or detonator; reusing it for another planet is refused.
+
+At expiry, a populated planet has the configured probability of disarming the
+device. A disarm consumes the device but leaves the planet intact. An
+unpopulated planet cannot disarm it. If disarm fails, the planet and all
+remaining population, resources, equipment, defences, citadel, facilities and
+other assets are destroyed; active construction is cancelled without refund.
+Every player ship still landed when it explodes is destroyed and settled using
+the ordinary COMBAT-01 escape-pod recovery rules. A player can launch before
+expiry to escape. Successful destruction applies the configured alignment
+penalty to the initiator. Pending devices persist across restarts and settle
+exactly once. Placement, turn, detonator, event and idempotency receipt are
+atomic; explosion, ship recovery, asset removal, alignment change, event and
+terminal status are atomic.
+
+Conventional-weapons colonist killing and accidental triggering of detonators
+carried aboard ships are deferred beyond Beta 1 and are not implemented.
+
 ### `planet.launch`
 Launch from a planet.
 **Success response**: `type: "planet.launch.success"`; `data` contains

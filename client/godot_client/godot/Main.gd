@@ -1680,6 +1680,26 @@ func _finish_command_reply(response: Dictionary, operation: Dictionary) -> void:
 			gameplay_view.show_notification("Planet claimed · surviving treasury, population, stock, infrastructure and defences remain with the planet. Refreshing ownership.")
 			_reconcile_planet_surface_mutation()
 			return
+		if command_name == "planet.detonate":
+			var request_planet_id := _authoritative_positive_id(operation.get("data", {}).get("planet_id", 0))
+			var receipt_planet_id := _authoritative_positive_id(data.get("planet_id", 0))
+			var detonation_id := _authoritative_positive_id(data.get("detonation_id", 0))
+			var fuse_value: Variant = data.get("fuse_seconds", null)
+			var detonation_valid := response.get("type", null) is String \
+				and str(response.get("type")) == "planet.detonation.placed_v1" \
+				and request_planet_id > 0 and receipt_planet_id == request_planet_id \
+				and detonation_id > 0 and str(data.get("status", "")) == "pending" \
+				and typeof(data.get("detonates_at", null)) in [TYPE_INT, TYPE_FLOAT]
+			if not detonation_valid:
+				gameplay_view.set_command_busy(false)
+				gameplay_view.show_notification("Detonator placement was not confirmed; refresh ship and planet state before retrying.")
+				_reconcile_planet_surface_mutation()
+				return
+			var fuse_text := "%d seconds" % int(fuse_value) if typeof(fuse_value) == TYPE_INT and int(fuse_value) > 0 else "the configured fuse duration"
+			gameplay_view.show_notification("Atomic Detonator %d placed · planet %d · fuse %s. Launch before it expires to escape." % [detonation_id, request_planet_id, fuse_text])
+			_request_planet_surface_records()
+			_refresh_after_command(["player", "ship"])
+			return
 		if command_name == "ferengi.traders":
 			var ferengi_offers: Variant = data.get("offers", [])
 			gameplay_view.command_menu.set_ferengi_offer_available(ferengi_offers is Array and not ferengi_offers.is_empty())
