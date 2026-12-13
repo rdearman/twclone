@@ -6,20 +6,20 @@ has performed the action with the packaged client.
 
 ## Test record
 
-- Release version: `v3.0.0-beta.1-rc1` (record the final candidate commit below)
-- Source commit:
-- Server image digest:
-- Python package and SHA-256:
-- Godot package and SHA-256:
+- Release version: `v3.0.0-beta.1-rc1`
+- Source commit, server image digest, and package SHA-256 values: copy from the
+  candidate's `RC1-BUILD-MANIFEST.json` before testing.
 - Test date / tester:
 - Disposable test environment / universe:
 - Python runtime and operating system:
 - Godot version and operating system:
 
-Use an isolated disposable RC universe and dedicated test accounts. Do not use
-the public beta universe or another player's assets. Never record account
-passwords or authentication tokens in this checklist. Record a defect as a
-GitHub issue and attach only sanitized diagnostics.
+The RC is not deployed. Run the candidate server image in an isolated,
+disposable environment and use dedicated test accounts. Do not connect
+state-changing or destructive UAT actions to the existing public beta universe
+or another player's assets. Never record account passwords or authentication
+tokens in this checklist. Record a defect as a GitHub issue and attach only
+sanitized diagnostics.
 
 ## Package and connection checks
 
@@ -27,10 +27,10 @@ GitHub issue and attach only sanitized diagnostics.
 |---|---|---:|---:|---|
 | Verify package SHA-256 against the manifest | Exact match; package source commit equals the candidate commit | ☐ | ☐ | |
 | Install or launch the supported Linux x86-64 package | Client starts without missing files or assets | ☐ | ☐ | |
-| Configure `game.twclone.impara.co.uk:12483` with TLS verification enabled | Certificate chain and hostname validate; plaintext is not used | ☐ | ☐ | |
+| Configure the isolated RC UAT server hostname and port with verified TLS | The candidate's test CA and hostname validate; plaintext is not used | ☐ | ☐ | |
 | Register a new ordinary-player account | Registration succeeds; configured starting ship, credits and turns are shown | ☐ | ☐ | |
 | Log out and log in again | Same player and persisted ship/location are restored | ☐ | ☐ | |
-| Planetary destruction | On an eligible landed planet, explicitly confirm Atomic Detonator placement; verify the fuse, launch before expiry in one run, and verify populated-planet disarm/destruction outcomes in disposable worlds | ☐ | ☐ | |
+| Planetary destruction | On an eligible landed planet in the disposable RC universe, explicitly confirm Atomic Detonator placement; verify the fuse, launch before expiry in one run, and verify populated-planet disarm/destruction outcomes | ☐ | ☐ | |
 
 Only advertise the platforms listed by the release manifest. A Godot project
 archive requires the documented Godot runtime; it is not a standalone binary.
@@ -83,8 +83,9 @@ unpopulated-planet destruction, destruction of surviving landed ships through
 COMBAT-01 recovery, launched-ship escape, asset destruction, construction
 cancellation, alignment penalty, Earth/Federation protection, retry safety,
 concurrent settlement and rollback. Human UAT should confirm that each client
-clearly presents the irreversible action and its confirmation before placement;
-do not place a device on a valuable public-beta planet during UAT.
+clearly presents the irreversible action and its confirmation before placement.
+Use only a disposable RC planet; never place a device in the shared public-beta
+universe.
 
 ## Sign-off
 

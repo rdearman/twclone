@@ -1,0 +1,37 @@
+{
+  "source_migrations": "001-195",
+  "target_migration": "196_v3_planet_detonations.sql",
+  "postgresql": "16.15",
+  "universe_sectors": 2500,
+  "pre_upgrade_counts": {
+    "planets": 750,
+    "ports": 1019,
+    "players": 105,
+    "ships": 24,
+    "planet_goods_rows": 2250,
+    "planet_production_rows": 21,
+    "bank_accounts": 1023,
+    "turn_rows": 4
+  },
+  "migration_applied_twice": true,
+  "preserved_state": [
+    "sector count",
+    "planet count, population, resource stocks, fighters, citadel levels, and production remainders",
+    "planet goods rows and quantity",
+    "production and in-progress construction rows",
+    "player count, total credits, and total alignment",
+    "bank account count and total balance",
+    "turn count and total remaining turns",
+    "port count and petty cash",
+    "ship count, fighter totals, holds, and detonators"
+  ],
+  "new_state_verified": {
+    "planet_detonations_table": true,
+    "fuse_seconds": "60",
+    "disarm_percent": "25",
+    "alignment_penalty": "50",
+    "resolution_scheduler": "enabled; every:1s",
+    "planet_port_construction_history_survives_planet_deletion": true
+  },
+  "evidence": "The before/after JSON snapshot and test result are in the candidate bundle at evidence/populated-baseline.json and evidence/migration-rehearsal.json. The disposable PostgreSQL cluster was stopped and removed after verification."
+}

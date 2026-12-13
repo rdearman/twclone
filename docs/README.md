@@ -31,6 +31,8 @@ The primary references are:
 ## Retained acceptance evidence
 
 - [Release-candidate audit](testing/V3_RELEASE_CANDIDATE_AUDIT_20261115.md)
+- [Beta 1 RC1 release notes](testing/V3_BETA1_RC1_RELEASE_NOTES.md)
+- [Beta 1 human UAT checklist](testing/V3_BETA1_HUMAN_UAT.md)
 - [StarPort acceptance](testing/V3_STARPORT_ACCEPTANCE_20261114.md)
 - [Godot and StarPort acceptance](testing/V3_GODOT_STARPORT_ACCEPTANCE_20261114.md)
 - [Godot live gameplay journey](testing/V3_GODOT_LIVE_JOURNEY_ACCEPTANCE_20261116.md)
