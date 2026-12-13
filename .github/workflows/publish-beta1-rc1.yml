@@ -1,0 +1,65 @@
+name: Publish TWClone V3 Beta 1 RC1
+on:
+  push:
+    branches:
+      - v3-development
+    paths:
+      - .github/workflows/publish-beta1-rc1.yml
+permissions:
+  contents: write
+concurrency:
+  group: publish-v3-beta1-rc1
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/v3-development' && github.event.head_commit.message == 'release: publish v3.0.0-beta.1-rc1'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the tagged, checksum-verified release bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir dist
+          base='https://twclone.impara.co.uk/downloads/rc1-stage-ce4cfc6d'
+          files=(
+            twclone-server-linux-amd64.tar
+            twclone-python-v3-ce4cfc6d04ec.zip
+            twclone-godot-linux-x86_64-v3.0.0-beta.1-rc1.zip
+            SHA256SUMS
+            RC1-BUILD-MANIFEST.json
+            RELEASE_NOTES.md
+            INSTALL.md
+            HUMAN_UAT.md
+            DEPLOYMENT-VERIFICATION.json
+          )
+          for file in "${files[@]}"; do
+            curl --fail --location --retry 3 --output "dist/$file" "$base/$file"
+          done
+          cd dist
+          sha256sum --check SHA256SUMS
+          python3 - <<'PY'
+          import json
+          m=json.load(open("RC1-BUILD-MANIFEST.json"))
+          assert m["source_commit"] == "ce4cfc6d04ec93f27692eb82d95d919f5b33f1ae"
+          assert m["tag"]["name"] == "v3.0.0-beta.1-rc1"
+          assert m["tag"]["target_commit"] == m["source_commit"]
+          PY
+      - name: Publish the GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create v3.0.0-beta.1-rc1 \
+            --title 'TWClone V3 Beta 1 Release Candidate 1' \
+            --notes-file dist/RELEASE_NOTES.md \
+            --target ce4cfc6d04ec93f27692eb82d95d919f5b33f1ae \
+            --prerelease \
+            dist/twclone-server-linux-amd64.tar \
+            dist/twclone-python-v3-ce4cfc6d04ec.zip \
+            dist/twclone-godot-linux-x86_64-v3.0.0-beta.1-rc1.zip \
+            dist/SHA256SUMS \
+            dist/RC1-BUILD-MANIFEST.json \
+            dist/RELEASE_NOTES.md \
+            dist/INSTALL.md \
+            dist/HUMAN_UAT.md \
+            dist/DEPLOYMENT-VERIFICATION.json
